@@ -55,6 +55,12 @@ Infra: `docker compose up -d`. Tests: `pytest` (backend), `npm run build` (front
 - Commits: `feat:`, `fix:`, `docs:`, `refactor:`, `test:`. One feature per branch. No secrets in git.
 - Never add Co-Authored-By, Claude-Session or Generated-with lines to commits or PRs. Commits show only the user as author (also enforced by `.claude/settings.json` `attribution`).
 
+## Git rules
+
+- Claude never runs `git commit`, `git push`, `git pull`, `merge`, `rebase` or `reset`.
+- When a phase or checklist section is finished, Claude ticks it in `docs/PROJECT_PLAN.md`, says what was done, and gives ONE short commit message. The user commits and pushes.
+- Claude waits for the user's permission before starting the next section.
+
 ## UI rules
 
 **Keep the UI minimal with very little text.** One or two short lines per section; let space and motion explain.

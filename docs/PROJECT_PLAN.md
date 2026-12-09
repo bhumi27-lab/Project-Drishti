@@ -23,10 +23,10 @@ Security teams drown in alerts, investigate slowly, and use separate tools for d
 
 | # | Stage | Verb | What it does | Main tech |
 |---|---|---|---|---|
-| 1 | **Watcher** | SEE | Ingests logs, filters noise, detects anomalies, pulls historical context | Rules + statistical/ML anomaly detection, PostgreSQL |
+| 1 | **Watcher** | SEE | Ingests logs, filters noise, detects anomalies, pulls historical context | Sigma rules (SigmaScanEngine) + Isolation Forest, PostgreSQL |
 | 2 | **Detective** | UNDERSTAND | Investigates the alert: retrieves MITRE ATT&CK patterns, reasons with the LLM, can ask Watcher for more context | ChromaDB, Ollama + Llama 3.2 3B |
 | 3 | **Confidence Gate** | DECIDE | Combines evidence into a score. **> 80% → autonomous**; **< 80% → human approval** | Scoring function |
-| 4 | **Bouncer** | DEFEND | Executes a controlled response (e.g. block IP), logs everything | Mitigation adapters (**simulated by default**) |
+| 4 | **Bouncer** | DEFEND | Executes a controlled response (block IP, kill process, isolate host), logs everything | Mitigation adapters (**simulated by default**) |
 
 Two key ideas to show off:
 - **Bidirectional context retrieval:** Detective can say "insufficient context" and ask Watcher for related or historical events instead of guessing.
@@ -39,12 +39,13 @@ Two key ideas to show off:
 ### In scope (prototype)
 - Web dashboard for a SOC analyst (React)
 - FastAPI backend with REST + WebSocket live updates
-- Log simulator that produces normal traffic + attack scenarios
+- Log replayer: real recorded Windows Sysmon attack logs mixed with normal background Windows activity, streamed event by event so it looks live
+- One common event format (normalized Sysmon event) for everything the Watcher reads
 - The 4 pipeline stages wired together with LangGraph
 - RAG over the MITRE ATT&CK Enterprise dataset in ChromaDB
 - Local LLM (Llama 3.2 3B via Ollama), with no cloud LLM APIs
 - Human approval queue for low-confidence verdicts
-- Simulated firewall that records blocks (real firewall only behind an explicit flag)
+- Simulated mitigation that records block IP / kill process / isolate host (real firewall only behind an explicit flag)
 - Audit trail of every decision
 - Evaluation metrics + a repeatable demo
 
@@ -68,7 +69,9 @@ Two key ideas to show off:
 | Embeddings | `nomic-embed-text` via Ollama (fallback: `all-MiniLM-L6-v2`) | |
 | Vector DB | ChromaDB | MITRE ATT&CK techniques |
 | Relational DB | PostgreSQL | SQLAlchemy 2 + Alembic |
-| Anomaly detection | Rule heuristics + scikit-learn Isolation Forest | 2-tier filter: cheap first, LLM only for relevant alerts |
+| Detection rules | Sigma rules via **pySigma** (`sigma`) + `sigma-rule-matcher` | Vedang's `SigmaScanEngine` (`backend/app/scan_service/`), Tier 1 of the Watcher |
+| Anomaly detection | scikit-learn Isolation Forest | Tier 2, trained on normal background events. 2-tier filter: cheap first, LLM only for relevant alerts |
+| Log data | Recorded Windows Sysmon logs (XML) | Full recordings in Git LFS; small replay slices in `data/replay/` |
 | Infra | Docker Compose | postgres, chromadb, ollama |
 | Testing | pytest, Vitest | |
 | Dev OS | Windows + PowerShell, VS Code + Claude Code | |
@@ -83,6 +86,7 @@ Project-Drishti/
 ├── README.md
 ├── LICENSE
 ├── .gitignore
+├── .gitattributes                # Git LFS for backend/app/scan_service/Logs/**
 ├── .env.example
 ├── docker-compose.yml
 ├── docs/
@@ -109,27 +113,37 @@ Project-Drishti/
 │   ├── app/
 │   │   ├── main.py
 │   │   ├── core/                 # config.py, logging.py
-│   │   ├── api/v1/routes/        # logs, alerts, incidents, approvals, actions, stats, ws
+│   │   ├── api/v1/routes/        # logs, alerts, incidents, approvals, actions, stats, replay, ws
 │   │   ├── agents/               # watcher.py, detective.py, confidence_gate.py, bouncer.py
+│   │   ├── scan_service/         # Vedang's SigmaScanEngine (Watcher Tier 1)
+│   │   │   ├── scan_engine.py
+│   │   │   ├── Rules/            # Sigma .yml rules (6 techniques)
+│   │   │   └── Logs/             # full Sysmon recordings (Git LFS, source for slices only)
+│   │   ├── ingest/               # sysmon_xml.py (parser), normalize.py (-> NormalizedEvent)
 │   │   ├── orchestration/        # state.py, graph.py
 │   │   ├── rag/                  # ingest_mitre.py, retriever.py
 │   │   ├── llm/                  # ollama_client.py, prompts/
-│   │   ├── mitigation/           # base.py, simulated.py, windows_firewall.py (disabled), iptables.py (disabled)
+│   │   ├── mitigation/           # base.py, simulated.py (block_ip, kill_process, isolate_host), windows_firewall.py (disabled), iptables.py (disabled)
 │   │   ├── db/                   # models.py, session.py, migrations/
-│   │   ├── schemas/              # Pydantic models
-│   │   └── services/             # incident_service, audit_service
+│   │   ├── schemas/              # Pydantic models (incl. event.py: NormalizedEvent)
+│   │   └── services/             # incident_service, audit_service, replay_service
 │   ├── tests/
 │   └── requirements.txt
 ├── data/
-│   ├── sample_logs/
+│   ├── replay/                   # small slices, normal git (no LFS)
+│   │   ├── attacks/              # <technique>.xml: a few hundred events around each attack
+│   │   ├── background/           # normal Windows activity, zero Sigma hits
+│   │   └── manifest.yaml         # scenario, file, attack window, expected route + action
+│   ├── sample_logs/              # tiny fixtures for unit tests
 │   └── mitre/                    # enterprise-attack.json (downloaded)
 ├── scripts/
-│   ├── simulate_logs.py          # normal + attack traffic generator
+│   ├── slice_logs.py             # cuts LFS recordings into data/replay/ slices
+│   ├── replay_logs.py            # CLI for the replayer (background + scenarios)
 │   ├── seed_db.py
 │   └── run_demo.py               # replays a scripted demo
 └── evaluation/
     ├── datasets/
-    ├── run_eval.py
+    ├── run_eval.py               # --mode sigma-only | full
     └── results/
 ```
 
@@ -239,14 +253,15 @@ Confidence threshold slider (default 80), mitigation mode (Simulated / Real, wit
 
 | Table | Key columns |
 |---|---|
-| `logs` | id, timestamp, source (ssh/web/firewall/system), src_ip, dst_ip, user, event_type, raw, parsed (JSONB), alert_id (nullable) |
-| `alerts` | id, created_at, log_ids[], anomaly_score, rule_hits[], severity, status, src_ip, source, incident_id |
+| `logs` | id, timestamp, host, event_id (Sysmon EventID), process, parent_process, command_line, user, src_ip, dst_ip, raw (original XML), parsed (JSONB, all Sysmon fields), scenario (technique id / `background` / null), alert_id (nullable). Indexes: (host, timestamp), event_id |
+| `alerts` | id, created_at, log_ids[], host, src_ip, rule_hits[] (Sigma rule id, title, level), mitre_hints[] (technique ids from Sigma tags), anomaly_score, severity, status, scenario, incident_id |
 | `incidents` | id, alert_id, state (JSONB snapshot), stage, technique_id, technique_name, confidence, decision (auto/human/dismiss), status (open/blocked/approved/rejected/escalated/dismissed), summary, severity, proposed_action (JSONB), created_at, closed_at |
 | `context_requests` | id, incident_id, requested_by, query, result_summary, created_at |
-| `actions` | id, incident_id, type (block_ip/rate_limit/disable_user), target, mode (simulated/real), executed_by (bouncer/analyst), success, created_at |
+| `actions` | id, incident_id, type (block_ip/kill_process/isolate_host), target (IP / host / host + ProcessGuid), mode (simulated/real), executed_by (bouncer/analyst), success, created_at |
 | `approvals` | id, incident_id, analyst, decision, comment, created_at |
 | `audit_log` | id, incident_id, actor, event, details (JSONB), created_at |
 | `blocklist` | ip, reason, incident_id, created_at, expires_at |
+| `isolated_hosts` | host, reason, incident_id, created_at, released_at |
 
 ### 7.2 LangGraph state
 
@@ -254,9 +269,10 @@ Confidence threshold slider (default 80), mitigation mode (Simulated / Real, wit
 class IncidentState(TypedDict):
     incident_id: str
     alert: dict                    # from Watcher
+    sigma_hint: dict               # Tier-1 hit: rule id, title, level, MITRE tags (a hint, not a verdict)
     related_events: list[dict]     # historical context
     mitre_matches: list[dict]      # top-k from ChromaDB: id, name, tactic, similarity
-    llm_verdict: dict              # technique, is_malicious, reasoning, llm_confidence, needs_more_context, context_query
+    llm_verdict: dict              # technique, is_malicious, reasoning, llm_confidence, agrees_with_hint, needs_more_context, context_query
     context_requests: int          # loop counter (max 2)
     confidence: float              # 0–1 from the gate
     confidence_breakdown: dict
@@ -277,22 +293,24 @@ watcher ─► detective ─┬─► confidence_gate ─┬─► bouncer ─�
 ### 7.4 Agent specs
 
 **Watcher**
-- Input: parsed logs (batch or stream)
-- Tier 1 rules: e.g. ≥ 5 failed SSH logins from one IP in 60 s; port sweep (≥ 20 ports in 30 s); SQLi/XSS patterns in web paths; login at unusual hour; known-bad IP
-- Tier 2: Isolation Forest on per-IP feature windows (request rate, failure ratio, distinct ports, distinct users)
-- Deduplicate / correlate alerts from the same source in a time window
-- `fetch_context(query)`: returns past events for the IP/user/host from PostgreSQL
-- Output: `alert` + initial `related_events`
+- Input: `NormalizedEvent`s (section 7.6), one at a time, from the replayer or `/logs/ingest`
+- Tier 1: Sigma rules via Vedang's `SigmaScanEngine`, adapted to work event by event: rules load once at startup, and a new `match_event(event) -> list[RuleHit]` runs every rule on `event.parsed` (original Sysmon field names). `run_targeted_scan()` stays for batch use (slicing, Sigma-only baseline).
+- Tier 2: Isolation Forest trained on the normal background events, on per-host 60 s windows: process creations, distinct parent→child pairs, rarity of each parent→child pair vs background, command-line length + entropy, network connections, distinct destination IPs, remote-thread / process-access events
+- Correlate hits from the same host + technique in a time window into one alert (based on the engine's campaign grouping). The engine's own "incident"/"campaign" names stay internal; Drishti incidents are created only by the graph.
+- The Sigma hit and its MITRE tags go into the alert (`rule_hits`, `mitre_hints`) and into `sigma_hint` for the Detective
+- `fetch_context(query)`: returns past events for the host/user/process (incl. parent chain by ProcessGuid) from PostgreSQL
+- Output: `alert` + `sigma_hint` + initial `related_events`
 
 **Detective**
-- Builds a query from the alert, then retrieves the top-3 MITRE techniques from ChromaDB
-- Prompts Llama 3.2 with: alert + related events + MITRE matches. It must return **strict JSON** (validated by Pydantic; retry once on bad JSON).
+- Starts from the Sigma hint: looks up the hinted technique ids in ChromaDB directly, plus a semantic top-3 search built from the alert (process, parent, command line, event type)
+- Prompts Llama 3.2 with: alert + Sigma hint (marked as unverified) + related events + MITRE matches. It must return **strict JSON** (validated by Pydantic; retry once on bad JSON), including `agrees_with_hint` and a reason when it disagrees. RAG + Llama confirm and explain; the hint never decides alone.
 - If `needs_more_context` is true, it sets `context_query` and the graph loops to Watcher (max 2 times)
 - Output: `llm_verdict`
 
 **Confidence Gate**
-- Initial formula (to be calibrated in Phase 7):
+- Initial formula (to be calibrated in Phase 8):
   `confidence = 0.30·anomaly_score + 0.30·top_mitre_similarity + 0.30·llm_confidence + 0.10·history_signal`
+- `anomaly_score = max(sigma_level_score, isolation_forest_score)`, with Sigma level low 0.40 / medium 0.60 / high 0.85 / critical 0.95 (initial values)
 - `confidence ≥ threshold (0.80)` and malicious → `auto`
 - `0.40 ≤ confidence < threshold` → `human`
 - `< 0.40` and not malicious → `dismiss` (still logged)
@@ -300,8 +318,16 @@ watcher ─► detective ─┬─► confidence_gate ─┬─► bouncer ─�
 
 **Bouncer**
 - Adapter interface: `execute(action) -> result`
-- `SimulatedFirewall` (default) writes to the `blocklist` table, and the simulator drops traffic from blocked IPs
-- Real adapters exist but stay disabled unless `MITIGATION_MODE=real` **and** the IP is not in an allowlist (never block localhost, the gateway, or the dev machine)
+- Simulated actions (default), each also recorded in `actions`:
+
+| Action | Target | Simulated effect |
+|---|---|---|
+| `block_ip` | IP | row in `blocklist`; the replayer drops later events to/from that IP |
+| `kill_process` | host + ProcessGuid | the replayer drops later events from that process and its children |
+| `isolate_host` | host | row in `isolated_hosts`; the replayer drops later events from that host |
+
+- Real adapters exist only for `block_ip` and stay disabled unless `MITIGATION_MODE=real` **and** the IP is not in an allowlist (never block localhost, the gateway, or the dev machine). `kill_process` and `isolate_host` are simulated only in this prototype.
+- An allowlisted IP or host is never acted on automatically; the incident goes to human review instead
 - Every action goes to the `audit_log`
 
 ### 7.5 API (v1)
@@ -309,8 +335,8 @@ watcher ─► detective ─┬─► confidence_gate ─┬─► bouncer ─�
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/health` | status of db, chroma, ollama |
-| POST | `/api/v1/logs/ingest` | ingest one or many logs |
-| GET | `/api/v1/logs` | list/search logs (`q`, `source`, `alert_id`, `limit`) |
+| POST | `/api/v1/logs/ingest` | ingest one or many events (`NormalizedEvent` or raw Sysmon XML) |
+| GET | `/api/v1/logs` | list/search logs (`q`, `host`, `event_id`, `scenario`, `alert_id`, `limit`) |
 | GET | `/api/v1/alerts` | list alerts |
 | GET | `/api/v1/incidents` | list incidents |
 | GET | `/api/v1/incidents/{id}` | full investigation detail |
@@ -319,24 +345,60 @@ watcher ─► detective ─┬─► confidence_gate ─┬─► bouncer ─�
 | GET | `/api/v1/actions` | mitigation history |
 | GET | `/api/v1/stats` | dashboard tiles + chart data |
 | GET/PUT | `/api/v1/settings` | threshold, mitigation mode |
-| POST | `/api/v1/simulator/start` / `stop` | control the log simulator |
-| POST | `/api/v1/simulator/inject` | run one scenario now (`{ scenario }`) |
+| POST | `/api/v1/replay/start` / `stop` | start / stop the background replay (`{ speed }`, default 10×) |
+| POST | `/api/v1/replay/scenario` | splice one recorded attack into the stream now (`{ scenario: "T1003.001" }`) |
 | WS | `/api/v1/ws/events` | live events: `log`, `alert`, `stage_change`, `incident_closed`, `approval_needed` |
 
-The frontend `types/` must mirror these schemas exactly.
+The frontend `types/` must mirror these schemas exactly (types + mocks move to the new event format in Phase 7).
+
+### 7.6 Common event format
+
+Every log reaches the Watcher as one Pydantic model, whatever its source. Sysmon XML is parsed by `ingest/sysmon_xml.py` and mapped by `ingest/normalize.py`.
+
+```python
+class NormalizedEvent(BaseModel):
+    id: UUID
+    timestamp: datetime            # replay time (re-stamped); original kept in parsed["OriginalTime"]
+    host: str                      # <Computer>
+    event_id: int                  # Sysmon EventID: 1 process create, 3 network, 8 remote thread, 10 process access, 11 file, 13 registry, ...
+    process: str | None            # Image (SourceImage for 8/10)
+    parent_process: str | None     # ParentImage
+    command_line: str | None
+    user: str | None
+    src_ip: str | None             # EventID 3 only
+    dst_ip: str | None
+    raw: str                       # original <Event> XML
+    parsed: dict[str, str]         # every System + EventData field, original Sysmon names (Sigma matches on this)
+    scenario: str | None           # "T1003.001" ... / "background" / None for live ingest
+```
+
+The parser must fail loudly on Git LFS pointer files (they otherwise parse to zero events).
+
+### 7.7 Log replay
+
+- **Source:** the full recordings in `backend/app/scan_service/Logs/` (Git LFS, 11–157 MB each). They are never read at runtime.
+- **Slicing:** `scripts/slice_logs.py` runs the SigmaScanEngine over each recording and cuts a few hundred events around the attack (`data/replay/attacks/<technique>.xml`) plus stretches with zero Sigma hits as normal background (`data/replay/background/`). `data/replay/manifest.yaml` lists each scenario: file, technique, attack window, expected route and action (section 8).
+- **Replayer:** `services/replay_service.py` (CLI: `scripts/replay_logs.py`, API: `/replay/*`). Loops background events continuously; "run scenario" splices one attack slice in. Keeps the relative gaps between events, divided by the speed factor (default 10×, gaps capped at ~2 s) so it looks live. Re-stamps timestamps to now. Each event goes through the same normalize + ingest path as `/logs/ingest` and is broadcast as a `log` WS event.
+- **Honours the Bouncer:** drops later events from blocked IPs, killed processes and isolated hosts.
+- **Deterministic:** seeded, so demo and evaluation runs repeat exactly.
 
 ---
 
-## 8. Attack scenarios (for simulator, demo and evaluation)
+## 8. Attack scenarios (for replay, demo and evaluation)
 
-| Scenario | Log source | Expected technique | Expected path |
-|---|---|---|---|
-| SSH brute force | ssh/auth | T1110 Brute Force | Auto-block (high confidence) |
-| Port scan | firewall | T1046 Network Service Discovery | Auto-block |
-| SQL injection attempts | web | T1190 Exploit Public-Facing Application | Auto-block or human |
-| Valid login at 3 AM from new country | auth | T1078 Valid Accounts | **Human review** (ambiguous) |
-| Unknown odd behaviour | mixed | none / weak match | **Human review**, escalated |
-| Normal traffic | all | none | No alert (false-positive check) |
+Vedang's 6 recorded Sysmon techniques, replayed over normal background activity. Routes are **proposed** (to confirm with the team, then calibrate in Phase 8).
+
+| Scenario | Technique | Sigma rules (level) | Expected route | Action | Why |
+|---|---|---|---|---|---|
+| LSASS memory dumping | T1003.001 OS Credential Dumping: LSASS | `t1003_lsass_comsvcs` (high), `t1003_lsass_memdump` (medium) | **Auto** | `kill_process` + `isolate_host` | Credential theft; almost never benign |
+| Process injection | T1055 Process Injection | `t1055_cobalt_strike` (high), `t1055_uncommon_source` (medium) | **Auto** | `kill_process` + `isolate_host` | Remote thread into another process is a strong signal |
+| Encoded PowerShell | T1059 (.001) PowerShell | `t1059_powershell_encoded` / `_obfuscated` / `_patterns` (high) | **Auto** | `kill_process` | High-level rules + an encoded payload the LLM can decode and explain |
+| PsExec lateral movement | T1021.002 SMB/Windows Admin Shares | `t1021_psexec_client` / `_service` (low) | **Human** | `block_ip` (source host), suggested | Admins use PsExec too; context decides |
+| Scheduled task | T1053.005 Scheduled Task | `t1053_schtasks` (low), `_xml` (medium), `_encoded` (high) | **Human** | `kill_process`, suggested | Tasks are routine; only the payload makes them bad |
+| whoami discovery | T1033 System Owner/User Discovery | `t1033_whoami` (low), `t1033_whoami_system` (high) | **Dismiss** (logged) | none | Common admin command alone; escalates to human if run as SYSTEM or after other hits on the same host |
+| Normal background | — | none | No alert | — | False-positive check |
+
+This gives 3 auto, 2 human and 1 dismiss: every route of the gate is shown by real data.
 
 ---
 
@@ -367,56 +429,68 @@ The frontend `types/` must mirror these schemas exactly.
 - [x] Alerts, Investigation detail, Approvals, Logs, Settings pages
 - [x] Fake "live" updates via a mock event emitter
 
+> Phase 2 mocks still use the old ssh/web scenarios. They move to the Sysmon event format and the section 8 scenarios in Phase 7.
+
 ### Phase 3 — Backend foundation
 - [ ] Docker Compose: PostgreSQL, ChromaDB, Ollama up and running
-- [ ] SQLAlchemy models + Alembic migration (section 7.1)
-- [ ] Pydantic schemas
+- [ ] SQLAlchemy models + Alembic migration (section 7.1, Sysmon-shaped `logs`)
+- [ ] Pydantic schemas, incl. `NormalizedEvent` (section 7.6)
+- [ ] Sysmon XML parser + normalizer (`ingest/`), with tests; fails loudly on LFS pointer files
+- [ ] `scripts/slice_logs.py`: attack + background slices and `manifest.yaml` in `data/replay/` (section 7.7)
 - [ ] Log ingest + list endpoints
-- [ ] `scripts/simulate_logs.py` (normal + all attack scenarios)
+- [ ] Replay service + `scripts/replay_logs.py` + `/replay/start`, `/stop`, `/scenario` (replaces `simulate_logs.py` and `/simulator/*`)
 - [ ] WebSocket `/ws/events` broadcasting new logs
 
 ### Phase 4 — Watcher
-- [ ] Log parsers for ssh / web / firewall
-- [ ] Tier-1 rules
-- [ ] Tier-2 Isolation Forest (train on normal simulated traffic)
-- [ ] Alert dedup/correlation
-- [ ] `fetch_context()`
-- [ ] Unit tests for each rule
+- [ ] Adapt `SigmaScanEngine` for event-by-event matching (`match_event`, rules loaded once); keep `run_targeted_scan` for batch
+- [ ] Log rule-load / match errors instead of silently skipping them; review the 4 deprecated rules (PsExec ×2, whoami ×2)
+- [ ] Move `test_scan_engine.py` into `backend/tests/` as pytest
+- [ ] Tier-2 Isolation Forest (train on the background slices)
+- [ ] Alert correlation per host + technique in a time window
+- [ ] Sigma hit + MITRE tags passed on as `rule_hits` / `mitre_hints` / `sigma_hint`
+- [ ] `fetch_context()` (host, user, process + parent chain)
+- [ ] Tests: each attack slice triggers its expected rules; background slices trigger none
 
 ### Phase 5 — RAG + Detective
 - [ ] Download MITRE ATT&CK Enterprise JSON into `data/mitre/`
 - [ ] `ingest_mitre.py`: technique id, name, tactic, description into ChromaDB
-- [ ] Retriever (top-k with similarity)
-- [ ] Ollama client + Detective prompt with strict JSON output
+- [ ] Retriever: direct lookup of hinted technique ids + semantic top-k with similarity
+- [ ] Ollama client + Detective prompt with strict JSON output (Sigma hint marked unverified, `agrees_with_hint`)
 - [ ] Context-request loop (max 2)
-- [ ] Tests with fixed sample alerts
+- [ ] Tests with fixed sample alerts from each of the 6 scenarios
 
 ### Phase 6 — Orchestration, Gate, Bouncer, Human-in-the-loop
 - [ ] `IncidentState` + LangGraph graph (section 7.3)
-- [ ] Confidence Gate with breakdown
-- [ ] Bouncer with SimulatedFirewall + allowlist guard
+- [ ] Confidence Gate with breakdown (`anomaly_score` from Sigma level + Isolation Forest)
+- [ ] Bouncer simulated actions `block_ip`, `kill_process`, `isolate_host` + allowlist guard (IPs and hosts)
+- [ ] Replayer honours actions (drops events from blocked IPs, killed processes, isolated hosts)
 - [ ] Human review pause/resume via the Approvals API
 - [ ] Audit log on every step
 - [ ] WebSocket events for stage changes
 
 ### Phase 7 — Connect frontend to backend
+- [ ] Update `types/` + `mocks/` to the Sysmon event format and the 6 section 8 scenarios (the only frontend change from the Sigma merge)
 - [ ] Replace mocks with API + WebSocket (keep mocks behind a `VITE_USE_MOCKS` flag for offline demos)
 - [ ] Live pipeline strip driven by real `stage_change` events
 - [ ] Approve/Reject from the UI resumes the graph
-- [ ] Settings page changes threshold + mitigation mode
+- [ ] Settings page changes threshold + mitigation mode; simulator controls call `/replay/*`
 
 ### Phase 8 — Evaluation + calibration
-- [ ] Labelled scenario dataset in `evaluation/datasets/`
+- [ ] Labelled dataset in `evaluation/datasets/`: replay slices with per-event labels (attack window vs background) and expected route
 - [ ] `run_eval.py` computing:
   - Watcher: precision, recall, F1, false-positive rate
   - RAG: top-k hit rate for the expected technique
-  - Detective: classification accuracy, consistency across repeated runs
+  - Detective: classification accuracy, agreement with the Sigma hint, consistency across repeated runs
   - System: end-to-end latency, auto-mitigation rate, escalation rate
-- [ ] Calibrate the 80% threshold and gate weights; record it in `docs/decisions.md`
+- [ ] **Baseline comparison:** `run_eval.py --mode sigma-only` vs `--mode full` on the same replay data:
+  - False positives: alerts on background events + alerts an analyst would dismiss (e.g. admin whoami), and raw rule matches vs correlated alerts
+  - Explanation quality: each incident scored 1–5 by the team on a fixed rubric (right technique, evidence cited, action justified); Sigma-only = rule title + tags
+  - Response time: first malicious event → alert → decision → (simulated) action
+- [ ] Calibrate the 80% threshold, gate weights and Sigma level scores; record it in `docs/decisions.md`
 - [ ] Results table + charts in `evaluation/results/`
 
 ### Phase 9 — Demo, docs, polish
-- [ ] `scripts/run_demo.py`: a scripted 3-minute demo (normal → brute force auto-block → ambiguous login to human approval)
+- [ ] `scripts/run_demo.py`: a scripted 3-minute demo (background → LSASS dumping auto kill + isolate → PsExec to human approval → whoami dismissed)
 - [ ] README with screenshots/GIF, setup steps, architecture image
 - [ ] Final UI polish pass
 - [ ] Report material: architecture, results, limitations, future work
@@ -477,6 +551,9 @@ The frontend `types/` must mirror these schemas exactly.
 | Firewall action locks out the dev machine | Simulated mode default + allowlist |
 | Scope creep | Stick to the phases; extras go to the "Future" list |
 | Demo fails live | `VITE_USE_MOCKS` offline mode + recorded GIF backup |
+| Git LFS size: the 5 LFS recordings are ~233 MB (T1055 alone ~157 MB); free LFS quota is small, and a clone without `git lfs pull` gets 130-byte pointer files that silently parse to zero events | App, tests and demo use only the small slices in `data/replay/` (normal git); full recordings are input for `slice_logs.py` only; the parser fails loudly on pointer files; no LFS downloads in CI |
+| Two log formats: Sysmon XML recordings vs. the old ssh/web schema in the Phase 2 mocks (and any background capture exported in another format) | One `NormalizedEvent` schema; one parser per format with its own tests; mocks moved to the new format in Phase 7 |
+| Background slices hide attack activity, or are too small to train the Isolation Forest | Background slices must have zero Sigma hits (checked by a test); report Tier-2 results honestly next to Tier-1 |
 
 ---
 
@@ -489,8 +566,8 @@ Larger local models · more knowledge sources (CVE, threat intel feeds) · advan
 
 1. Start every session with: *"Read docs/PROJECT_PLAN.md and CLAUDE.md. We are on Phase X, task Y."*
 2. Use **plan mode** for anything bigger than a small fix; review the plan, then approve.
-3. Ask for one task at a time. Run it, check it, commit it.
-4. After finishing a task, Claude Code ticks the checkbox above and adds a line to the Progress Log.
+3. Ask for one task at a time. Run it, check it, commit it (you commit and push; see Git rules in `CLAUDE.md`).
+4. After finishing a task, Claude Code ticks the checkbox above, adds a line to the Progress Log, gives one short commit message, and waits for permission before the next section.
 5. If a design decision changes, record it in `docs/decisions.md` and update this plan.
 
 ---
@@ -509,3 +586,4 @@ Larger local models · more knowledge sources (CVE, threat intel feeds) · advan
 | 2026-10-23 | 1 (v2) | Hero centred (rose DRISHTI, cerulean tagline, buttons below), fibre tips re-aimed above the title, Sight label removed, slim top bar with Dashboard pill |
 | 2026-10-23 | 1 (v2) | "Acid Moss" palette across landing + dashboard: lime identity/actions, sage borders/inactive, coral threats, sage-white accents; stills re-rendered |
 | 2026-10-23 | 1 (v2) | Coral #FF5A4E as a sparing text accent: headline italic words, stage labels, key example values |
+| 2026-12-09 | 3–9 (plan) | Team decision: merge Vedang's Sigma scan engine into the multi-agent plan. Pipeline, LangGraph, human-in-the-loop and frontend unchanged. Log source is now a replayer of real recorded Sysmon attack logs (slices in `data/replay/`) over normal background activity (`replay_logs.py`, `/replay/*` replace the simulator); new `NormalizedEvent` format + Sysmon-shaped `logs` table; Watcher Tier 1 = SigmaScanEngine event by event, Tier 2 = Isolation Forest on background; Sigma hit + MITRE tags are a hint the Detective confirms; Bouncer adds simulated `kill_process`, `isolate_host`; section 8 = Vedang's 6 techniques (routes proposed); Phase 8 adds a Sigma-only vs full Drishti baseline. Frontend mocks follow in Phase 7 |
