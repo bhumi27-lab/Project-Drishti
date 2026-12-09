@@ -10,4 +10,5 @@ export const qk = {
   approvals: ['approvals'] as const,
   actions: ['actions'] as const,
   settings: ['settings'] as const,
+  replayScenarios: ['replay-scenarios'] as const,
 }

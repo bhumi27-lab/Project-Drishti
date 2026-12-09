@@ -1,7 +1,9 @@
 // Live events (/api/v1/ws/events). One connection for the whole app; components
-// listen through useLiveEvent. In mock mode the emitter stands in for the socket.
+// listen through useLiveEvent. The mock emitter stands in for the socket. With VITE_USE_MOCKS=false
+// the real socket supplies "log" and "alert" events, and the emitter keeps feeding every other kind.
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import type { LiveEvent } from '@/types'
+import { fromApiMessage } from './adapters'
 import { API_BASE, USE_MOCKS } from './constants'
 
 type Handler = (e: LiveEvent) => void
@@ -19,22 +21,25 @@ const dispatch = (e: LiveEvent) => {
   for (const h of handlers) h(e)
 }
 
-function connect(): () => void {
-  if (USE_MOCKS) {
-    let unsubscribe = () => {}
-    let cancelled = false
-    void import('@/mocks/emitter').then((m) => {
-      if (cancelled) return
-      unsubscribe = m.subscribe(dispatch)
-      setConnected(true)
+/** Mock stream. In live mode it must not produce the kinds the real socket owns. */
+function connectMocks(): () => void {
+  let unsubscribe = () => {}
+  let cancelled = false
+  void import('@/mocks/emitter').then((m) => {
+    if (cancelled) return
+    unsubscribe = m.subscribe((e) => {
+      if (USE_MOCKS || (e.type !== 'log' && e.type !== 'alert')) dispatch(e)
     })
-    return () => {
-      cancelled = true
-      unsubscribe()
-      setConnected(false)
-    }
+    if (USE_MOCKS) setConnected(true)
+  })
+  return () => {
+    cancelled = true
+    unsubscribe()
+    if (USE_MOCKS) setConnected(false)
   }
+}
 
+function connectSocket(): () => void {
   let ws: WebSocket | null = null
   let closed = false
   let retry = 0
@@ -47,7 +52,8 @@ function connect(): () => void {
     }
     ws.onmessage = (m) => {
       try {
-        dispatch(JSON.parse(String(m.data)) as LiveEvent)
+        const e = fromApiMessage(JSON.parse(String(m.data)))
+        if (e) dispatch(e)
       } catch {
         // ignore malformed frames
       }
@@ -62,6 +68,16 @@ function connect(): () => void {
     closed = true
     clearTimeout(timer)
     ws?.close()
+  }
+}
+
+function connect(): () => void {
+  const stopMocks = connectMocks()
+  if (USE_MOCKS) return stopMocks
+  const stopSocket = connectSocket()
+  return () => {
+    stopMocks()
+    stopSocket()
   }
 }
 

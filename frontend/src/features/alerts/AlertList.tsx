@@ -2,6 +2,7 @@ import { ArrowRight } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { Meter } from '@/components/common/Meter'
 import { SeverityDot } from '@/components/common/SeverityDot'
+import { USE_MOCKS } from '@/lib/constants'
 import { timeAgo } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import type { Alert, AlertStatus } from '@/types'
@@ -11,6 +12,8 @@ const STATUS: Record<AlertStatus, string> = {
   investigating: 'text-warning',
   closed: 'text-text-muted',
 }
+
+const shortId = (id: string) => (id.length > 12 ? id.slice(0, 8) : id)
 
 /** Watcher alerts. A table from md up, stacked rows below. Each row opens its incident. */
 export function AlertList({ alerts, now }: { alerts: Alert[]; now: number }) {
@@ -22,7 +25,7 @@ export function AlertList({ alerts, now }: { alerts: Alert[]; now: number }) {
       <table className="w-full text-sm">
         <thead className="hidden border-b border-border/60 text-left text-xs text-text-muted md:table-header-group">
           <tr>
-            <th className="py-3 pr-3 pl-5 font-normal">Source IP</th>
+            <th className="py-3 pr-3 pl-5 font-normal">{USE_MOCKS ? 'Source IP' : 'Host'}</th>
             <th className="px-3 font-normal">Rules</th>
             <th className="w-36 px-3 font-normal">Anomaly</th>
             <th className="px-3 font-normal">Status</th>
@@ -36,7 +39,7 @@ export function AlertList({ alerts, now }: { alerts: Alert[]; now: number }) {
               onClick={() => open(a)}
               onKeyDown={(e) => e.key === 'Enter' && open(a)}
               tabIndex={0}
-              className="grid cursor-pointer grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-1 px-5 py-3 transition-colors outline-none hover:bg-card/70 focus-visible:bg-card/70 md:table-row md:p-0"
+              className={cn('grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-1 px-5 py-3 transition-colors outline-none hover:bg-card/70 focus-visible:bg-card/70 md:table-row md:p-0', a.incident_id && 'cursor-pointer')}
             >
               <td className="md:py-3 md:pr-3 md:pl-5">
                 <span className="flex items-center gap-3">
@@ -44,20 +47,29 @@ export function AlertList({ alerts, now }: { alerts: Alert[]; now: number }) {
                   <span className="hidden md:block">
                     <span className="block font-mono text-xs text-text">{a.src_ip}</span>
                     <span className="block text-[11px] text-text-muted">
-                      {a.source} · {a.id}
+                      {a.technique_id ?? a.source} · {shortId(a.id)}
                     </span>
                   </span>
                 </span>
               </td>
               <td className="min-w-0 md:px-3">
                 <span className="block font-mono text-xs text-text md:hidden">{a.src_ip}</span>
-                <span className="block truncate text-xs text-text-muted md:text-sm md:text-text">{a.rule_hits.join(' · ')}</span>
+                <span className="block truncate text-xs text-text-muted md:text-sm md:text-text">
+                  {a.rule_hits.join(' · ')}
+                  {a.detection === 'fallback' && (
+                    <span className="ml-2 rounded-full border border-border px-1.5 py-px align-middle text-[10px] text-text-muted">fallback</span>
+                  )}
+                </span>
               </td>
               <td className="hidden md:table-cell md:px-3">
-                <span className="flex items-center gap-2">
-                  <Meter value={a.anomaly_score} />
-                  <span className="w-8 text-right text-xs text-text-muted tabular-nums">{a.anomaly_score.toFixed(2)}</span>
-                </span>
+                {a.anomaly_score === null ? (
+                  <span className="text-xs text-text-muted">–</span>
+                ) : (
+                  <span className="flex items-center gap-2">
+                    <Meter value={a.anomaly_score} />
+                    <span className="w-8 text-right text-xs text-text-muted tabular-nums">{a.anomaly_score.toFixed(2)}</span>
+                  </span>
+                )}
               </td>
               <td className={cn('hidden text-xs md:table-cell md:px-3', STATUS[a.status])}>{a.status}</td>
               <td className="text-right text-xs text-text-muted md:pr-5 md:pl-3">

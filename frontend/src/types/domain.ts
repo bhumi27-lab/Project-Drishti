@@ -30,13 +30,18 @@ export interface Alert {
   id: string
   created_at: string
   log_ids: string[]
-  anomaly_score: number // 0-1
+  /** 0-1. Null until the Tier-2 model exists (live Sigma alerts carry no score yet). */
+  anomaly_score: number | null
   rule_hits: string[]
   severity: Severity
   status: AlertStatus
   src_ip: string
   source: LogSource
   incident_id: string | null
+  /** Live alerts only: MITRE technique, how many events fed it, and whether a stand-in check raised it. */
+  technique_id?: string | null
+  hit_count?: number
+  detection?: 'sigma' | 'fallback'
 }
 
 export interface MitreMatch {
