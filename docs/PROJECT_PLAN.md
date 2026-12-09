@@ -434,8 +434,9 @@ This gives 3 auto, 2 human and 1 dismiss: every route of the gate is shown by re
 ### Phase 3 — Backend foundation
 - [ ] Docker Compose: PostgreSQL, ChromaDB, Ollama up and running
 - [ ] SQLAlchemy models + Alembic migration (section 7.1, Sysmon-shaped `logs`)
-- [ ] Pydantic schemas, incl. `NormalizedEvent` (section 7.6)
-- [ ] Sysmon XML parser + normalizer (`ingest/`), with tests; fails loudly on LFS pointer files
+- [x] `NormalizedEvent` schema (section 7.6): `schemas/event.py`
+- [ ] Other Pydantic schemas (Alert, Incident, Action, Approval, Stats, Settings), added as each endpoint needs them
+- [x] Sysmon XML parser + normalizer (`ingest/`), with tests; fails loudly on LFS pointer files
 - [ ] `scripts/slice_logs.py`: attack + background slices and `manifest.yaml` in `data/replay/` (section 7.7)
 - [ ] Log ingest + list endpoints
 - [ ] Replay service + `scripts/replay_logs.py` + `/replay/start`, `/stop`, `/scenario` (replaces `simulate_logs.py` and `/simulator/*`)
