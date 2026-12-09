@@ -119,7 +119,7 @@ Project-Drishti/
 │   │   │   ├── scan_engine.py
 │   │   │   ├── Rules/            # Sigma .yml rules (6 techniques)
 │   │   │   └── Logs/             # full Sysmon recordings (Git LFS, source for slices only)
-│   │   ├── ingest/               # sysmon_xml.py (parser), normalize.py (-> NormalizedEvent)
+│   │   ├── ingest/               # sysmon_xml.py (parser), normalize.py (-> NormalizedEvent), slicing.py (replay slices)
 │   │   ├── orchestration/        # state.py, graph.py
 │   │   ├── rag/                  # ingest_mitre.py, retriever.py
 │   │   ├── llm/                  # ollama_client.py, prompts/
@@ -437,14 +437,18 @@ This gives 3 auto, 2 human and 1 dismiss: every route of the gate is shown by re
 - [x] `NormalizedEvent` schema (section 7.6): `schemas/event.py`
 - [ ] Other Pydantic schemas (Alert, Incident, Action, Approval, Stats, Settings), added as each endpoint needs them
 - [x] Sysmon XML parser + normalizer (`ingest/`), with tests; fails loudly on LFS pointer files
-- [ ] `scripts/slice_logs.py`: attack + background slices and `manifest.yaml` in `data/replay/` (section 7.7)
+- [x] `scripts/slice_logs.py`: attack + background slices and `manifest.yaml` in `data/replay/` (section 7.7). Logic in `ingest/slicing.py`, tests in `tests/test_log_slicing.py`. Result: 6 attack slices (≤ 250 events, ≤ 430 KB) + 7 background slices (1,620 events), 4.6 MB, normal git. Notes:
+  - Only 7 of the 14 Sigma rules load (`sigma-rule-matcher` fails on list-of-maps selections and null values), so T1021.002, T1033, T1055 and T1059 are anchored by simple fallback predicates (`anchor: fallback` in the manifest); T1003.001 and T1053.005 are anchored by real Sigma hits.
+  - `T1021.002.log` has only 10 events, so its slice is the whole recording.
+  - Background keeps 20 s away from any Sigma hit, attacker tool, Atomic Red Team trace or process outside `C:\Windows` / `C:\Program Files`, and spans at least 10 s. It is Windows + Splunk forwarder activity on DCs, mostly EventID 10 (process access).
 - [ ] Log ingest + list endpoints
 - [ ] Replay service + `scripts/replay_logs.py` + `/replay/start`, `/stop`, `/scenario` (replaces `simulate_logs.py` and `/simulator/*`)
 - [ ] WebSocket `/ws/events` broadcasting new logs
 
 ### Phase 4 — Watcher
 - [ ] Adapt `SigmaScanEngine` for event-by-event matching (`match_event`, rules loaded once); keep `run_targeted_scan` for batch
-- [ ] Log rule-load / match errors instead of silently skipping them; review the 4 deprecated rules (PsExec ×2, whoami ×2)
+- [ ] Log rule-load / match errors instead of silently skipping them; make all 14 rules load (7 fail today: `t1033_*` ×2, `t1053_schtasks_encoded/_xml`, `t1055_uncommon_source`, `t1059_powershell_encoded/_patterns`; cause: `sigma-rule-matcher` cannot evaluate nested selections or null values); review the 4 deprecated rules (PsExec ×2, whoami ×2); note `t1021_psexec_*` only match `PSEXESVC.exe`, which the T1021.002 recording does not contain
+- [ ] Re-run `scripts/slice_logs.py` once the rules load: anchors should come from Sigma, background must still have zero hits
 - [ ] Move `test_scan_engine.py` into `backend/tests/` as pytest
 - [ ] Tier-2 Isolation Forest (train on the background slices)
 - [ ] Alert correlation per host + technique in a time window

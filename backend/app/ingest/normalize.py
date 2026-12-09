@@ -13,7 +13,7 @@ from app.ingest.sysmon_xml import (
 from app.schemas.event import NormalizedEvent
 
 
-def _parse_system_time(value: str) -> datetime:
+def parse_system_time(value: str) -> datetime:
     """Parse Sysmon's SystemTime ('2021-09-16T17:53:19.663906700Z', 7-9 fraction digits) to UTC."""
     text = value.strip().removesuffix("Z")
     if "." in text:
@@ -42,7 +42,7 @@ def normalize_event(
     replay time instead. The original time is always kept in ``parsed["OriginalTime"]``.
     """
     parsed = parse_event(raw_xml)
-    original = _parse_system_time(parsed["Timestamp"])
+    original = parse_system_time(parsed["Timestamp"])
     parsed["OriginalTime"] = parsed["Timestamp"]
     event_id = parsed["EventID"]
     try:

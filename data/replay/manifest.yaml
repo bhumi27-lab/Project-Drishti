@@ -1,0 +1,224 @@
+version: 1
+generated_by: scripts/slice_logs.py
+limits:
+  max_events: 250
+  max_bytes: 450000
+  background_margin_seconds: 20.0
+sigma:
+  rules_loaded:
+  - t1003_lsass_comsvcs.yml
+  - t1003_lsass_memdump.yml
+  - t1021_psexec_client.yml
+  - t1021_psexec_service.yml
+  - t1053_schtasks.yml
+  - t1055_cobalt_strike.yml
+  - t1059_powershell_obfuscated.yml
+  rules_failed_to_load:
+  - t1033_whoami.yml
+  - t1033_whoami_system.yml
+  - t1053_schtasks_encoded.yml
+  - t1053_schtasks_xml.yml
+  - t1055_uncommon_source.yml
+  - t1059_powershell_encoded.yml
+  - t1059_powershell_patterns.yml
+scenarios:
+- scenario: T1003.001
+  name: LSASS memory dumping
+  file: attacks/T1003.001.xml
+  source_log: T1003.001.log
+  host: win-dc-807.attackrange.local
+  events: 225
+  bytes: 406269
+  span_seconds: 4.3
+  anchor: sigma
+  sigma_rules:
+  - t1003_lsass_comsvcs.yml
+  - t1003_lsass_memdump.yml
+  attack_window:
+    start: '2020-11-03T15:52:59.430Z'
+    end: '2020-11-03T15:53:03.175Z'
+  attack_event_record_ids:
+  - '5417'
+  - '5433'
+  - '5435'
+  - '5574'
+  - '5576'
+  - '5577'
+  - '5579'
+  sigma_match_errors: 0
+  expected_route: auto
+  expected_actions:
+  - kill_process
+  - isolate_host
+- scenario: T1021.002
+  name: PsExec lateral movement
+  file: attacks/T1021.002.xml
+  source_log: T1021.002.log
+  host: win-dc-469.attackrange.local
+  events: 10
+  bytes: 21351
+  span_seconds: 68.8
+  anchor: fallback
+  sigma_rules: []
+  attack_window:
+    start: '2021-09-16T17:54:16.290Z'
+    end: '2021-09-16T17:54:28.422Z'
+  attack_event_record_ids:
+  - '152325'
+  - '155125'
+  sigma_match_errors: 0
+  expected_route: human
+  expected_actions:
+  - block_ip
+- scenario: T1033
+  name: whoami discovery
+  file: attacks/T1033.xml
+  source_log: T1033.log
+  host: win-dc-875.attackrange.local
+  events: 225
+  bytes: 419161
+  span_seconds: 1.7
+  anchor: fallback
+  sigma_rules: []
+  attack_window:
+    start: '2020-12-04T14:34:45.181Z'
+    end: '2020-12-04T14:34:45.891Z'
+  attack_event_record_ids:
+  - '4383'
+  - '4452'
+  sigma_match_errors: 0
+  expected_route: dismiss
+  expected_actions: []
+- scenario: T1053.005
+  name: Scheduled task
+  file: attacks/T1053.005.xml
+  source_log: T1053.005.log
+  host: win-dc-893.attackrange.local
+  events: 225
+  bytes: 429725
+  span_seconds: 2.0
+  anchor: sigma
+  sigma_rules:
+  - t1053_schtasks.yml
+  attack_window:
+    start: '2020-12-07T12:36:14.448Z'
+    end: '2020-12-07T12:36:14.627Z'
+  attack_event_record_ids:
+  - '4439'
+  - '4456'
+  - '4487'
+  - '4518'
+  sigma_match_errors: 0
+  expected_route: human
+  expected_actions:
+  - kill_process
+- scenario: T1055
+  name: Process injection
+  file: attacks/T1055.xml
+  source_log: T1055.log
+  host: win-dc-177.attackrange.local
+  events: 250
+  bytes: 374325
+  span_seconds: 28.3
+  anchor: fallback
+  sigma_rules: []
+  attack_window:
+    start: '2021-02-23T18:42:51.909Z'
+    end: '2021-02-23T18:43:09.263Z'
+  attack_event_record_ids:
+  - '40521'
+  - '40533'
+  - '40683'
+  sigma_match_errors: 0
+  expected_route: auto
+  expected_actions:
+  - kill_process
+  - isolate_host
+- scenario: T1059
+  name: Encoded PowerShell
+  file: attacks/T1059.xml
+  source_log: T1059.log
+  host: win-dc-974.attackrange.local
+  events: 250
+  bytes: 428251
+  span_seconds: 7.0
+  anchor: fallback
+  sigma_rules: []
+  attack_window:
+    start: '2021-03-02T16:52:19.405Z'
+    end: '2021-03-02T16:52:22.920Z'
+  attack_event_record_ids:
+  - '2235118'
+  - '2235136'
+  - '2235154'
+  - '2235174'
+  - '2235194'
+  - '2235212'
+  - '2235232'
+  - '2235250'
+  - '2235270'
+  - '2235289'
+  - '2235308'
+  - '2235328'
+  - '2235347'
+  sigma_match_errors: 0
+  expected_route: auto
+  expected_actions:
+  - kill_process
+background:
+- scenario: background
+  file: background/T1003.001_win-dc-807.xml
+  source_log: T1003.001.log
+  host: win-dc-807.attackrange.local
+  events: 250
+  bytes: 426957
+  span_seconds: 118.7
+  distinct_event_ids: 5
+- scenario: background
+  file: background/T1033_win-dc-875.xml
+  source_log: T1033.log
+  host: win-dc-875.attackrange.local
+  events: 250
+  bytes: 428747
+  span_seconds: 109.5
+  distinct_event_ids: 5
+- scenario: background
+  file: background/T1053.005_win-dc-893.xml
+  source_log: T1053.005.log
+  host: win-dc-893.attackrange.local
+  events: 207
+  bytes: 350497
+  span_seconds: 63.5
+  distinct_event_ids: 4
+- scenario: background
+  file: background/T1055_win-dc-982.xml
+  source_log: T1055.log
+  host: win-dc-982.attackrange.local
+  events: 250
+  bytes: 381963
+  span_seconds: 35.5
+  distinct_event_ids: 8
+- scenario: background
+  file: background/T1055_win-host-5.xml
+  source_log: T1055.log
+  host: win-host-5.attackrange.local
+  events: 250
+  bytes: 415769
+  span_seconds: 21.6
+  distinct_event_ids: 7
+- scenario: background
+  file: background/T1059_win-dc-228.xml
+  source_log: T1059.log
+  host: win-dc-228.attackrange.local
+  events: 250
+  bytes: 359042
+  span_seconds: 75.0
+  distinct_event_ids: 5
+- scenario: background
+  file: background/T1059_win-dc-725.xml
+  source_log: T1059.log
+  host: win-dc-725.attackrange.local
+  events: 163
+  bytes: 246307
+  span_seconds: 50.8
+  distinct_event_ids: 5
