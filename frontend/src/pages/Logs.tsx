@@ -35,7 +35,7 @@ export default function Logs() {
     const l = e.data
     if (query.source && l.source !== query.source) return
     if (needle && !l.raw.toLowerCase().includes(needle.toLowerCase())) return
-    qc.setQueryData<Page<Log>>(qk.logs(query), (p) => p && { items: [l, ...p.items].slice(0, LIMIT), total: p.total + 1 })
+    qc.setQueryData<Page<Log>>(qk.logs(query), (p) => (p && !p.items.some((x) => x.id === l.id) ? { items: [l, ...p.items].slice(0, LIMIT), total: p.total + 1 } : p))
     setFresh((s) => new Set(s).add(l.id))
     window.setTimeout(() => setFresh((s) => (s.has(l.id) ? new Set([...s].filter((id) => id !== l.id)) : s)), 1500)
   }, tail)

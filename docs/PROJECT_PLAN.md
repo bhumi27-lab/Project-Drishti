@@ -433,7 +433,7 @@ This gives 3 auto, 2 human and 1 dismiss: every route of the gate is shown by re
 
 ### Phase 3 — Backend foundation
 - [ ] Docker Compose: PostgreSQL, ChromaDB, Ollama up and running
-- [ ] SQLAlchemy models + Alembic migration (section 7.1, Sysmon-shaped `logs`)
+- [x] SQLAlchemy models + Alembic migration (section 7.1, Sysmon-shaped `logs`): Vedang's tables untouched; migration `a7d41e9b3c52` adds `logs` + `alerts` on top of `c035b7fc1009` (ORM in `db/live_models.py`)
 - [x] `NormalizedEvent` schema (section 7.6): `schemas/event.py`
 - [ ] Other Pydantic schemas (Alert, Incident, Action, Approval, Stats, Settings), added as each endpoint needs them
 - [x] Sysmon XML parser + normalizer (`ingest/`), with tests; fails loudly on LFS pointer files
@@ -441,9 +441,10 @@ This gives 3 auto, 2 human and 1 dismiss: every route of the gate is shown by re
   - Only 7 of the 14 Sigma rules load (`sigma-rule-matcher` fails on list-of-maps selections and null values), so T1021.002, T1033, T1055 and T1059 are anchored by simple fallback predicates (`anchor: fallback` in the manifest); T1003.001 and T1053.005 are anchored by real Sigma hits.
   - `T1021.002.log` has only 10 events, so its slice is the whole recording.
   - Background keeps 20 s away from any Sigma hit, attacker tool, Atomic Red Team trace or process outside `C:\Windows` / `C:\Program Files`, and spans at least 10 s. It is Windows + Splunk forwarder activity on DCs, mostly EventID 10 (process access).
-- [ ] Log ingest + list endpoints
-- [ ] Replay service + `scripts/replay_logs.py` + `/replay/start`, `/stop`, `/scenario` (replaces `simulate_logs.py` and `/simulator/*`)
-- [ ] WebSocket `/ws/events` broadcasting new logs
+- [ ] Log ingest + list endpoints: `GET /logs` and `GET /alerts` done (demo slice); `POST /logs/ingest` not yet
+- [ ] Replay service + `scripts/replay_logs.py` + `/replay/start`, `/stop`, `/scenario` (replaces `simulate_logs.py` and `/simulator/*`): `services/replay_service.py`, `GET /replay/scenarios` and `POST /replay/scenario` done (demo slice); `/start`, `/stop`, the background loop and the script are not yet
+- [x] WebSocket `/ws/events` broadcasting new logs (and alerts): `{type: "log"|"alert", data}`, in-process `EventHub`
+- [x] Demo slice (Phase I exam): Settings "Run scenario" -> replay -> PostgreSQL -> Logs live -> Sigma Watcher-lite -> Alerts live. Frontend flag `VITE_USE_MOCKS` (default true); when false only Logs, Alerts and Run scenario are real, every other page stays on mocks. Start commands in `docs/DEMO.md`. No LLM, Gate or Bouncer in the slice
 
 ### Phase 4 — Watcher
 - [ ] Adapt `SigmaScanEngine` for event-by-event matching (`match_event`, rules loaded once); keep `run_targeted_scan` for batch
@@ -451,7 +452,7 @@ This gives 3 auto, 2 human and 1 dismiss: every route of the gate is shown by re
 - [ ] Re-run `scripts/slice_logs.py` once the rules load: anchors should come from Sigma, background must still have zero hits
 - [ ] Move `test_scan_engine.py` into `backend/tests/` as pytest
 - [ ] Tier-2 Isolation Forest (train on the background slices)
-- [ ] Alert correlation per host + technique in a time window
+- [ ] Alert correlation per host + technique in a time window (basic version live in `agents/watcher.py` Watcher-lite: per host + rule, 60 s window; revisit with the full Watcher)
 - [ ] Sigma hit + MITRE tags passed on as `rule_hits` / `mitre_hints` / `sigma_hint`
 - [ ] `fetch_context()` (host, user, process + parent chain)
 - [ ] Tests: each attack slice triggers its expected rules; background slices trigger none
@@ -592,3 +593,4 @@ Larger local models · more knowledge sources (CVE, threat intel feeds) · advan
 | 2026-10-23 | 1 (v2) | "Acid Moss" palette across landing + dashboard: lime identity/actions, sage borders/inactive, coral threats, sage-white accents; stills re-rendered |
 | 2026-10-23 | 1 (v2) | Coral #FF5A4E as a sparing text accent: headline italic words, stage labels, key example values |
 | 2026-12-09 | 3–9 (plan) | Team decision: merge Vedang's Sigma scan engine into the multi-agent plan. Pipeline, LangGraph, human-in-the-loop and frontend unchanged. Log source is now a replayer of real recorded Sysmon attack logs (slices in `data/replay/`) over normal background activity (`replay_logs.py`, `/replay/*` replace the simulator); new `NormalizedEvent` format + Sysmon-shaped `logs` table; Watcher Tier 1 = SigmaScanEngine event by event, Tier 2 = Isolation Forest on background; Sigma hit + MITRE tags are a hint the Detective confirms; Bouncer adds simulated `kill_process`, `isolate_host`; section 8 = Vedang's 6 techniques (routes proposed); Phase 8 adds a Sigma-only vs full Drishti baseline. Frontend mocks follow in Phase 7 |
+| 2026-12-09 | 3 (demo slice) | End-to-end demo slice for the Phase I exam: migration for `logs` + `alerts`, `POST /replay/scenario` (10x, stretched to at least 8 s), `GET /logs`, `GET /alerts`, `WS /ws/events`, Watcher-lite (Sigma + manifest fallback checks, merged per host + rule in 60 s), frontend `VITE_USE_MOCKS` flag with live Logs, Alerts and Run scenario, `docs/DEMO.md`. 103 backend tests |

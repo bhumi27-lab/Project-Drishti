@@ -49,3 +49,61 @@ export interface Settings {
   mitigation_mode: MitigationMode
   simulator: { running: boolean; scenario: ScenarioId | 'mixed' }
 }
+
+// Raw shapes of the live backend (backend/app/schemas). lib/adapters.ts turns them into Log / Alert.
+
+export interface ApiLog {
+  id: string
+  timestamp: string
+  host: string
+  event_id: number
+  process: string | null
+  parent_process: string | null
+  command_line: string | null
+  user: string | null
+  src_ip: string | null
+  dst_ip: string | null
+  parsed: Record<string, string>
+  scenario: string | null
+  alert_id: string | null
+  message: string
+}
+
+export interface ApiAlert {
+  id: string
+  created_at: string
+  host: string
+  rule_title: string
+  rule_file: string | null
+  technique_id: string | null
+  technique_name: string | null
+  severity: Severity
+  detection: 'sigma' | 'fallback'
+  anomaly_score: number | null
+  status: AlertStatus
+  first_seen: string
+  last_seen: string
+  event_ids: string[]
+  hit_count: number
+  scenario: string | null
+}
+
+export interface ReplayScenario {
+  scenario: string // technique id, e.g. T1003.001
+  name: string
+  events: number
+  host: string
+  anchor: 'sigma' | 'fallback'
+  expected_route: 'auto' | 'human' | 'dismiss'
+}
+
+export interface ReplayRun {
+  run_id: string
+  scenario: string
+  name: string
+  host: string
+  events: number
+  speed: number
+  duration_seconds: number
+  status: 'running' | 'done' | 'failed' | 'cancelled'
+}

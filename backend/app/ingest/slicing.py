@@ -19,7 +19,7 @@ import bisect
 import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.ingest.normalize import parse_system_time
@@ -137,11 +137,19 @@ SigmaMatcher = tuple[str, Callable[[dict[str, str]], bool]]
 
 
 @dataclass(frozen=True)
+class RuleMeta:
+    title: str
+    level: str  # "low" | "medium" | "high" | "critical" (as written in the rule)
+    techniques: list[str]  # ATT&CK technique ids from the rule's tags, e.g. ["T1003.001"]
+
+
+@dataclass(frozen=True)
 class SigmaRules:
     matchers: list[SigmaMatcher]  # (rule file name, match function)
     levels: dict[str, int]  # rule file name -> LEVEL_WEIGHT
     loaded: list[str]
     failed: list[str]  # rule files the engine silently skipped
+    meta: dict[str, RuleMeta] = field(default_factory=dict)  # rule file name -> title, level, techniques
 
 
 def load_sigma_rules(rules_dir: Path) -> SigmaRules:
@@ -154,7 +162,11 @@ def load_sigma_rules(rules_dir: Path) -> SigmaRules:
     levels = {m["filename"]: LEVEL_WEIGHT.get(str(m["level"]).lower(), 1) for m in engine.matchers}
     loaded = sorted(levels)
     failed = sorted({p.name for p in Path(rules_dir).glob("*.yml")} - set(loaded))
-    return SigmaRules(matchers=matchers, levels=levels, loaded=loaded, failed=failed)
+    meta = {
+        m["filename"]: RuleMeta(title=str(m["title"]), level=str(m["level"]).lower(), techniques=list(m["attack_techniques"]))
+        for m in engine.matchers
+    }
+    return SigmaRules(matchers=matchers, levels=levels, loaded=loaded, failed=failed, meta=meta)
 
 
 # --- pass 1: per-event metadata ---------------------------------------------------

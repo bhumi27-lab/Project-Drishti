@@ -10,6 +10,7 @@ import { AlertList } from '@/features/alerts/AlertList'
 import { useAlerts } from '@/features/alerts/hooks'
 import { useDebounced } from '@/hooks/useDebounced'
 import { useNow } from '@/hooks/useNow'
+import { USE_MOCKS } from '@/lib/constants'
 import { cn } from '@/lib/utils'
 import type { AlertStatus, Severity } from '@/types'
 
@@ -72,7 +73,7 @@ export default function Alerts() {
               setIp(e.target.value)
               update('ip', e.target.value)
             }}
-            placeholder="Source IP"
+            placeholder={USE_MOCKS ? 'Source IP' : 'Host'}
             className="h-9 pl-8 font-mono text-xs"
           />
         </div>

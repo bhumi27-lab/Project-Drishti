@@ -22,4 +22,8 @@ export const SCENARIO_LABEL: Record<Settings['simulator']['scenario'], string> =
 }
 
 export const API_BASE = import.meta.env.VITE_API_URL ?? 'http://localhost:8000'
+/**
+ * Default true: everything runs on mocks. Set VITE_USE_MOCKS=false and ONLY Logs, Alerts and the
+ * Settings "Run scenario" button use the real API and WebSocket; every other page stays on mocks.
+ */
 export const USE_MOCKS = import.meta.env.VITE_USE_MOCKS !== 'false'
