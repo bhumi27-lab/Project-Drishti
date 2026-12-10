@@ -79,7 +79,7 @@ def main() -> int:
         src = args.logs_dir / f"{technique}.log"
         print(f"\n[{technique}] {sc['name']}: scanning {src.name} ...", flush=True)
         try:
-            metas, errors = scan_log(src, rules.matchers)
+            metas, errors = scan_log(src, rules)
         except (LfsPointerError, SysmonParseError) as exc:
             print(f"  ERROR: {exc}")
             return 2

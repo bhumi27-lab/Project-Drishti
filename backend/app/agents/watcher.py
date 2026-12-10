@@ -11,7 +11,7 @@ turns a hit into an alert. It never looks at the ``scenario`` label of an event
 
 import asyncio
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -73,6 +73,12 @@ class Detection:
     detection: Literal["sigma", "fallback"]
 
 
+def primary_technique(rule_file: str, techniques: Sequence[str]) -> str | None:
+    """The technique an alert is filed under: the one the rule file is named after (t1053_* -> T1053.005), else the rule's first tag."""
+    prefix = rule_file.split("_", 1)[0].upper()  # "T1053"
+    return next((t for t in techniques if t.split(".")[0] == prefix), techniques[0] if techniques else None)
+
+
 def fallback_techniques_from_manifest(replay_dir: Path) -> set[str]:
     """Techniques whose rules cannot detect them yet (``anchor: fallback`` in the replay manifest)."""
     data = yaml.safe_load((replay_dir / "manifest.yaml").read_text(encoding="utf-8"))
@@ -95,37 +101,30 @@ class WatcherLite:
         self._window = timedelta(seconds=window_seconds)
         self._open: dict[tuple[str, str], tuple[UUID, datetime]] = {}  # (host, key) -> alert id, last hit time
         self._lock = asyncio.Lock()  # two overlapping replays must not both open the same alert
-        self._warned: set[str] = set()
-        self.match_errors = 0
+
+    @property
+    def match_errors(self) -> int:
+        """Sigma rule evaluation errors so far (counted and logged once per rule by the engine)."""
+        return self._rules.match_errors
 
     # --- detection (pure) ------------------------------------------------------
 
     def detect(self, event: NormalizedEvent) -> list[Detection]:
         """Every detection this one event triggers. Looks only at the event's own fields."""
         found: list[Detection] = []
-        for name, match in self._rules.matchers:
-            try:
-                hit = match(event.parsed)
-            except Exception:  # the engine skips these silently; we count and log once per rule
-                self.match_errors += 1
-                if name not in self._warned:
-                    self._warned.add(name)
-                    log.warning("Sigma rule %s raised on an event; ignoring such errors from now on", name, exc_info=True)
-                continue
-            if hit:
-                meta = self._rules.meta.get(name)
-                technique = meta.techniques[0] if meta and meta.techniques else None
-                found.append(
-                    Detection(
-                        key=name,
-                        rule_title=meta.title if meta else name,
-                        rule_file=name,
-                        technique_id=technique,
-                        technique_name=TECHNIQUE_NAMES.get(technique) if technique else None,
-                        severity=_LEVELS.get(meta.level if meta else "", "low"),
-                        detection="sigma",
-                    )
+        for hit in self._rules.match_event(event.parsed):  # rules were loaded once, at startup
+            technique = primary_technique(hit.rule_file, hit.techniques)
+            found.append(
+                Detection(
+                    key=hit.rule_file,
+                    rule_title=hit.title,
+                    rule_file=hit.rule_file,
+                    technique_id=technique,
+                    technique_name=TECHNIQUE_NAMES.get(technique) if technique else None,
+                    severity=_LEVELS.get(hit.level, "low"),
+                    detection="sigma",
                 )
+            )
         for technique in self._fallback:
             if FALLBACK_PREDICATES[technique](event.parsed):
                 title, severity = FALLBACK_INFO[technique]

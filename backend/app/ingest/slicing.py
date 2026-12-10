@@ -19,12 +19,17 @@ for the most variety of event types.
 import bisect
 import re
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from typing import TYPE_CHECKING
+
 from app.ingest.normalize import parse_system_time
 from app.ingest.sysmon_xml import iter_events_from_file, parse_event
+
+if TYPE_CHECKING:  # the engine imports pySigma; load it only when rules are loaded
+    from app.scan_service.scan_engine import RuleHit, SigmaScanEngine
 
 MAX_EVENTS = 250
 MAX_BYTES = 450_000  # well under the 1 MB limit for committing slices without Git LFS
@@ -132,7 +137,7 @@ def is_suspicious(e: dict[str, str]) -> bool:
     return any(marker in haystack for marker in _ATOMIC_MARKERS)
 
 
-# --- Sigma rules (through Vedang's engine, unchanged) -----------------------------
+# --- Sigma rules (through Vedang's engine, matched one event at a time) -----------------
 
 SigmaMatcher = tuple[str, Callable[[dict[str, str]], bool]]
 
@@ -141,7 +146,7 @@ SigmaMatcher = tuple[str, Callable[[dict[str, str]], bool]]
 class RuleMeta:
     title: str
     level: str  # "low" | "medium" | "high" | "critical" (as written in the rule)
-    techniques: list[str]  # ATT&CK technique ids from the rule's tags, e.g. ["T1003.001"]
+    techniques: list[str]  # ATT&CK technique ids from the rule's tags, in the rule's order, e.g. ["T1003.001"]
 
 
 @dataclass(frozen=True)
@@ -152,11 +157,22 @@ class SigmaRules:
     failed: list[str]  # rule files the engine could not load
     meta: dict[str, RuleMeta] = field(default_factory=dict)  # rule file name -> title, level, techniques
     errors: dict[str, str] = field(default_factory=dict)  # rule file name -> why it failed to load
+    engine: "SigmaScanEngine | None" = field(default=None, repr=False)  # loaded once; use match_event
+
+    def match_event(self, parsed: Mapping[str, str | None]) -> "list[RuleHit]":
+        """Every rule that matches this event (Sysmon field name -> value). Errors are counted by the engine."""
+        if self.engine is None:
+            raise RuntimeError("these SigmaRules have no engine (built by hand?); use load_sigma_rules")
+        return self.engine.match_event(parsed)
+
+    @property
+    def match_errors(self) -> int:
+        return sum(self.engine.match_errors.values()) if self.engine is not None else 0
 
 
 def load_sigma_rules(rules_dir: Path) -> SigmaRules:
-    """Load the rules with ``SigmaScanEngine.load_rules`` and report which ones failed, and why."""
-    from app.scan_service.scan_engine import SigmaScanEngine  # lazy: needs pySigma installed
+    """Load the rules once with ``SigmaScanEngine.load_rules`` and report which ones failed, and why."""
+    from app.scan_service.scan_engine import SigmaScanEngine  # noqa: F811  lazy: needs pySigma installed
 
     engine = SigmaScanEngine(rules_dir, rules_dir)
     engine.load_rules()
@@ -165,10 +181,10 @@ def load_sigma_rules(rules_dir: Path) -> SigmaRules:
     loaded = sorted(levels)
     failed = sorted({p.name for p in Path(rules_dir).glob("*.yml")} - set(loaded))
     meta = {
-        m["filename"]: RuleMeta(title=str(m["title"]), level=str(m["level"]).lower(), techniques=list(m["attack_techniques"]))
+        m["filename"]: RuleMeta(title=str(m["title"]), level=str(m["level"]).lower(), techniques=list(m["technique_order"]))
         for m in engine.matchers
     }
-    return SigmaRules(matchers=matchers, levels=levels, loaded=loaded, failed=failed, meta=meta, errors=dict(engine.load_errors))
+    return SigmaRules(matchers=matchers, levels=levels, loaded=loaded, failed=failed, meta=meta, errors=dict(engine.load_errors), engine=engine)
 
 
 # --- pass 1: per-event metadata ---------------------------------------------------
@@ -192,19 +208,13 @@ class EventMeta:
         return bool(self.rules) or self.suspicious
 
 
-def scan_log(path: Path, matchers: Sequence[SigmaMatcher]) -> tuple[list[EventMeta], int]:
+def scan_log(path: Path, rules: SigmaRules) -> tuple[list[EventMeta], int]:
     """Pass 1: parse every event once. Returns (metas, number of rule evaluation errors)."""
     metas: list[EventMeta] = []
-    errors = 0
+    errors_before = rules.match_errors
     for idx, raw in enumerate(iter_events_from_file(path)):
         e = parse_event(raw)
-        hit: list[str] = []
-        for name, match in matchers:
-            try:
-                if match(e):
-                    hit.append(name)
-            except Exception:  # the engine skips these silently; we count them
-                errors += 1
+        hit = [h.rule_file for h in rules.match_event(e)]
         fallback = frozenset(t for t, pred in FALLBACK_PREDICATES.items() if pred(e))
         metas.append(
             EventMeta(
@@ -220,7 +230,7 @@ def scan_log(path: Path, matchers: Sequence[SigmaMatcher]) -> tuple[list[EventMe
                 suspicious=bool(fallback) or is_suspicious(e),
             )
         )
-    return metas, errors
+    return metas, rules.match_errors - errors_before
 
 
 def collect_raw(path: Path, wanted: set[int]) -> dict[int, str]:

@@ -164,7 +164,8 @@ def test_a_rule_that_raises_while_matching_is_counted_and_logged_once(tmp_path: 
         def match(self, _event):
             raise RuntimeError("boom")
 
-    engine.load_rules = lambda: engine.matchers.append({"filename": "boom.yml", "title": "b", "id": "b", "level": "low", "attack_tactics": [], "attack_techniques": [], "attack_software": [], "matcher": Boom()})  # type: ignore[method-assign]
+    engine.load_rules()
+    engine.matchers = [{"filename": "boom.yml", "title": "b", "id": "b", "level": "low", "attack_tactics": [], "attack_techniques": [], "attack_software": [], "technique_order": [], "matcher": Boom()}]
     with caplog.at_level(logging.WARNING):
         result = engine.run_targeted_scan("x")
     assert result["status"] == "success" and engine.match_errors["boom.yml"] == 3

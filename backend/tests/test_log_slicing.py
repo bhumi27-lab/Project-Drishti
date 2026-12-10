@@ -201,4 +201,4 @@ def test_background_slices_are_clean(manifest: dict) -> None:
         assert times == sorted(times)
         for e in events:
             assert not is_suspicious(e.parsed), (b["file"], e.parsed.get("Image"))
-            assert not any(match(e.parsed) for _, match in rules.matchers), (b["file"], e.parsed.get("Image"))
+            assert rules.match_event(e.parsed) == [], (b["file"], e.parsed.get("Image"))

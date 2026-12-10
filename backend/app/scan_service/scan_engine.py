@@ -3,6 +3,8 @@ import sys
 import re
 import logging
 from collections import Counter
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from datetime import datetime
 import xml.etree.ElementTree as ET
@@ -14,6 +16,20 @@ except ImportError:  # run as a plain script from this folder
     from sigma_matcher import compile_rule
 
 log = logging.getLogger(__name__)
+
+_TECHNIQUE_TAG = re.compile(r"^t\d{4}(\.\d{3})?$", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class RuleHit:
+    """One Sigma rule that matched one event (see SigmaScanEngine.match_event)."""
+
+    rule_file: str
+    rule_id: str
+    title: str
+    level: str  # informational / low / medium / high / critical
+    techniques: tuple[str, ...]  # ATT&CK technique ids in the order the rule lists them, e.g. ("T1003.001",)
+    tactics: tuple[str, ...]
 
 def categorize_mitre_tags(tags):
     """
@@ -47,6 +63,7 @@ class SigmaScanEngine:
         self.events = []
         self.load_errors = {}  # rule file -> why it could not be loaded
         self.match_errors = Counter()  # rule file -> events it raised on
+        self._rules_loaded = False
 
     def parse_sysmon_xml(self, log_file_path):
         """
@@ -96,11 +113,17 @@ class SigmaScanEngine:
             
         return parsed_events
 
-    def load_rules(self):
+    def load_rules(self, force=False):
         """
-        Loads all valid .yml Sigma rules from the rules directory.
+        Loads all valid .yml Sigma rules from the rules directory, once.
+        Later calls do nothing unless force=True (which reloads from disk).
         A rule that cannot be loaded is logged and recorded in self.load_errors.
         """
+        if self._rules_loaded and not force:
+            return
+        self.matchers = []
+        self.load_errors = {}
+        self._rules_loaded = True
         if not self.rules_dir.exists():
             log.error("Sigma rules directory not found: %s", self.rules_dir)
             return
@@ -121,6 +144,7 @@ class SigmaScanEngine:
                                 tag_strings.append(str(tag))
 
                     tactics, techniques, software = categorize_mitre_tags(tag_strings)
+                    technique_order = list(dict.fromkeys(t.upper() for t in tag_strings if _TECHNIQUE_TAG.match(t)))
 
                     self.matchers.append({
                         "filename": rule_file.name,
@@ -130,11 +154,41 @@ class SigmaScanEngine:
                         "attack_tactics": tactics,
                         "attack_techniques": techniques,
                         "attack_software": software,
+                        "technique_order": technique_order,
                         "matcher": matcher
                     })
             except Exception as e:
                 self.load_errors[rule_file.name] = f"{type(e).__name__}: {e}"
                 log.warning("Sigma rule %s skipped: %s: %s", rule_file.name, type(e).__name__, e)
+
+    def match_event(self, event: Mapping[str, str | None]) -> list[RuleHit]:
+        """
+        Every loaded rule that matches this one event (a dict of Sysmon field name -> value).
+        Rules are loaded on the first call and reused. A rule that raises is counted in
+        self.match_errors, logged once, and treated as not matching.
+        """
+        self.load_rules()
+        hits = []
+        for item in self.matchers:
+            try:
+                matched = item["matcher"].match(event)
+            except Exception as e:
+                self.match_errors[item["filename"]] += 1
+                if self.match_errors[item["filename"]] == 1:  # once per rule, not once per event
+                    log.warning("Sigma rule %s raised on an event: %s: %s", item["filename"], type(e).__name__, e)
+                continue
+            if matched:
+                hits.append(
+                    RuleHit(
+                        rule_file=item["filename"],
+                        rule_id=item["id"],
+                        title=item["title"],
+                        level=str(item["level"]).lower(),
+                        techniques=tuple(item.get("technique_order", item["attack_techniques"])),
+                        tactics=tuple(sorted(item["attack_tactics"])),
+                    )
+                )
+        return hits
 
     def group_into_campaigns(self, incidents, rules_dict):
         """
@@ -223,57 +277,50 @@ class SigmaScanEngine:
         incident_map = {}
         total_raw_matches = 0
 
+        by_file = {item["filename"]: item for item in self.matchers}
         for event in self.events:
-            for item in self.matchers:
-                rule_matcher = item["matcher"]
-                try:
-                    if rule_matcher.match(event):
-                        total_raw_matches += 1
-                        
-                        event_id = event.get('EventID', 'N/A')
-                        computer = event.get('Computer', 'N/A')
-                        timestamp = event.get('Timestamp', 'N/A')
-                        
-                        source_image = event.get('SourceImage') or event.get('Image') or 'N/A'
-                        target_image = event.get('TargetImage') or 'N/A'
-                        granted_access = event.get('GrantedAccess', 'N/A')
-                        
-                        group_key = (item['id'], source_image, target_image, computer)
-                        
-                        if group_key not in incident_map:
-                            incident_map[group_key] = {
-                                "rule_id": item["id"],
-                                "rule_title": item["title"],
-                                "severity": item["level"],
-                                "attack_tactics": item["attack_tactics"],
-                                "attack_techniques": item["attack_techniques"],
-                                "attack_software": item["attack_software"],
-                                "computer": computer,
-                                "source_image": source_image,
-                                "target_image": target_image,
-                                "occurrence_count": 0,
-                                "_timestamps": [],
-                                "granted_access_values": set(),
-                                "event_ids": set(),
-                                "timeline_snippets": []
-                            }
-                        
-                        incident = incident_map[group_key]
-                        incident["occurrence_count"] += 1
-                        if timestamp != 'N/A':
-                            incident["_timestamps"].append(timestamp)
-                        incident["event_ids"].add(event_id)
-                        if granted_access != 'N/A':
-                            incident["granted_access_values"].add(granted_access)
-                            
-                        if len(incident["timeline_snippets"]) < 2:
-                            incident["timeline_snippets"].append(f"[{timestamp}] Event {event_id} | Access: {granted_access}")
-                            
-                except Exception as e:
-                    self.match_errors[item["filename"]] += 1
-                    if self.match_errors[item["filename"]] == 1:  # once per rule, not once per event
-                        log.warning("Sigma rule %s raised on an event: %s: %s", item["filename"], type(e).__name__, e)
-                    continue
+            for hit in self.match_event(event):
+                item = by_file[hit.rule_file]
+                total_raw_matches += 1
+
+                event_id = event.get('EventID', 'N/A')
+                computer = event.get('Computer', 'N/A')
+                timestamp = event.get('Timestamp', 'N/A')
+
+                source_image = event.get('SourceImage') or event.get('Image') or 'N/A'
+                target_image = event.get('TargetImage') or 'N/A'
+                granted_access = event.get('GrantedAccess', 'N/A')
+
+                group_key = (item['id'], source_image, target_image, computer)
+
+                if group_key not in incident_map:
+                    incident_map[group_key] = {
+                        "rule_id": item["id"],
+                        "rule_title": item["title"],
+                        "severity": item["level"],
+                        "attack_tactics": item["attack_tactics"],
+                        "attack_techniques": item["attack_techniques"],
+                        "attack_software": item["attack_software"],
+                        "computer": computer,
+                        "source_image": source_image,
+                        "target_image": target_image,
+                        "occurrence_count": 0,
+                        "_timestamps": [],
+                        "granted_access_values": set(),
+                        "event_ids": set(),
+                        "timeline_snippets": []
+                    }
+
+                incident = incident_map[group_key]
+                incident["occurrence_count"] += 1
+                if timestamp != 'N/A':
+                    incident["_timestamps"].append(timestamp)
+                incident["event_ids"].add(event_id)
+                if granted_access != 'N/A':
+                    incident["granted_access_values"].add(granted_access)
+
+                if len(incident["timeline_snippets"]) < 2:
+                    incident["timeline_snippets"].append(f"[{timestamp}] Event {event_id} | Access: {granted_access}")
 
         rules_dict = {}
         all_incidents_flat = []
