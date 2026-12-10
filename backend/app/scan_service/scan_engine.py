@@ -1,11 +1,19 @@
 import os
 import sys
 import re
+import logging
+from collections import Counter
 from pathlib import Path
 from datetime import datetime
 import xml.etree.ElementTree as ET
 from sigma.rule import SigmaRule
-from sigma_rule_matcher import RuleMatcher
+
+try:
+    from app.scan_service.sigma_matcher import compile_rule
+except ImportError:  # run as a plain script from this folder
+    from sigma_matcher import compile_rule
+
+log = logging.getLogger(__name__)
 
 def categorize_mitre_tags(tags):
     """
@@ -37,6 +45,8 @@ class SigmaScanEngine:
         self.logs_dir = Path(logs_dir)
         self.matchers = []
         self.events = []
+        self.load_errors = {}  # rule file -> why it could not be loaded
+        self.match_errors = Counter()  # rule file -> events it raised on
 
     def parse_sysmon_xml(self, log_file_path):
         """
@@ -82,15 +92,17 @@ class SigmaScanEngine:
                     parsed_events.append(event_data)
                     
         except Exception as e:
-            print(f"[-] Error parsing log file {log_file_path}: {e}")
+            log.error("cannot parse log file %s: %s", log_file_path, e)
             
         return parsed_events
 
     def load_rules(self):
         """
         Loads all valid .yml Sigma rules from the rules directory.
+        A rule that cannot be loaded is logged and recorded in self.load_errors.
         """
         if not self.rules_dir.exists():
+            log.error("Sigma rules directory not found: %s", self.rules_dir)
             return
 
         for rule_file in self.rules_dir.glob('*.yml'):
@@ -98,7 +110,7 @@ class SigmaScanEngine:
                 with open(rule_file, 'r', encoding='utf-8') as f:
                     raw_yaml = f.read()
                     sigma_rule = SigmaRule.from_yaml(raw_yaml)
-                    matcher = RuleMatcher(sigma_rule)
+                    matcher = compile_rule(sigma_rule)
                     
                     tag_strings = []
                     if sigma_rule.tags:
@@ -120,8 +132,9 @@ class SigmaScanEngine:
                         "attack_software": software,
                         "matcher": matcher
                     })
-            except Exception:
-                pass
+            except Exception as e:
+                self.load_errors[rule_file.name] = f"{type(e).__name__}: {e}"
+                log.warning("Sigma rule %s skipped: %s: %s", rule_file.name, type(e).__name__, e)
 
     def group_into_campaigns(self, incidents, rules_dict):
         """
@@ -256,7 +269,10 @@ class SigmaScanEngine:
                         if len(incident["timeline_snippets"]) < 2:
                             incident["timeline_snippets"].append(f"[{timestamp}] Event {event_id} | Access: {granted_access}")
                             
-                except Exception:
+                except Exception as e:
+                    self.match_errors[item["filename"]] += 1
+                    if self.match_errors[item["filename"]] == 1:  # once per rule, not once per event
+                        log.warning("Sigma rule %s raised on an event: %s: %s", item["filename"], type(e).__name__, e)
                     continue
 
         rules_dict = {}

@@ -7,8 +7,9 @@ twice: pass 1 (``scan_log``) keeps a small ``EventMeta`` per event, pass 2
 Attack slice: for one scenario, find "anchor" events, then take the densest
 window of at most ``MAX_EVENTS`` consecutive events on ONE host, sorted by time.
 Anchors are the scenario's own Sigma hits (rule files named ``t<NNNN>_*.yml``).
-If none of its rules fire, a simple fallback predicate stands in. This is needed
-today because ``sigma-rule-matcher`` cannot load 7 of the 14 rules (Phase 4).
+If none of its rules fire, a simple fallback predicate stands in. All 14 rules
+load since Phase 4, but some never fire on their recording (e.g. the PsExec rules
+only match ``PSEXESVC.exe``), so the fallback is still needed for those scenarios.
 
 Background slice: a stretch with no Sigma hit, no fallback match and nothing
 suspicious (attacker tools, Atomic Red Team) within ``MARGIN_SECONDS``, chosen
@@ -148,12 +149,13 @@ class SigmaRules:
     matchers: list[SigmaMatcher]  # (rule file name, match function)
     levels: dict[str, int]  # rule file name -> LEVEL_WEIGHT
     loaded: list[str]
-    failed: list[str]  # rule files the engine silently skipped
+    failed: list[str]  # rule files the engine could not load
     meta: dict[str, RuleMeta] = field(default_factory=dict)  # rule file name -> title, level, techniques
+    errors: dict[str, str] = field(default_factory=dict)  # rule file name -> why it failed to load
 
 
 def load_sigma_rules(rules_dir: Path) -> SigmaRules:
-    """Load the rules with ``SigmaScanEngine.load_rules`` and report which ones it skipped."""
+    """Load the rules with ``SigmaScanEngine.load_rules`` and report which ones failed, and why."""
     from app.scan_service.scan_engine import SigmaScanEngine  # lazy: needs pySigma installed
 
     engine = SigmaScanEngine(rules_dir, rules_dir)
@@ -166,7 +168,7 @@ def load_sigma_rules(rules_dir: Path) -> SigmaRules:
         m["filename"]: RuleMeta(title=str(m["title"]), level=str(m["level"]).lower(), techniques=list(m["attack_techniques"]))
         for m in engine.matchers
     }
-    return SigmaRules(matchers=matchers, levels=levels, loaded=loaded, failed=failed, meta=meta)
+    return SigmaRules(matchers=matchers, levels=levels, loaded=loaded, failed=failed, meta=meta, errors=dict(engine.load_errors))
 
 
 # --- pass 1: per-event metadata ---------------------------------------------------

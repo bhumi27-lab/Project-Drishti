@@ -69,7 +69,7 @@ Two key ideas to show off:
 | Embeddings | `nomic-embed-text` via Ollama (fallback: `all-MiniLM-L6-v2`) | |
 | Vector DB | ChromaDB | MITRE ATT&CK techniques |
 | Relational DB | PostgreSQL | SQLAlchemy 2 + Alembic |
-| Detection rules | Sigma rules via **pySigma** (`sigma`) + `sigma-rule-matcher` | Vedang's `SigmaScanEngine` (`backend/app/scan_service/`), Tier 1 of the Watcher |
+| Detection rules | Sigma rules parsed by **pySigma** (`sigma`), evaluated per event by `scan_service/sigma_matcher.py` | Vedang's `SigmaScanEngine` (`backend/app/scan_service/`), Tier 1 of the Watcher |
 | Anomaly detection | scikit-learn Isolation Forest | Tier 2, trained on normal background events. 2-tier filter: cheap first, LLM only for relevant alerts |
 | Log data | Recorded Windows Sysmon logs (XML) | Full recordings in Git LFS; small replay slices in `data/replay/` |
 | Infra | Docker Compose | postgres, chromadb, ollama |
@@ -455,7 +455,7 @@ This gives 3 auto, 2 human and 1 dismiss: every route of the gate is shown by re
 
 ### Phase 4 — Watcher
 - [ ] Adapt `SigmaScanEngine` for event-by-event matching (`match_event`, rules loaded once); keep `run_targeted_scan` for batch
-- [ ] Log rule-load / match errors instead of silently skipping them; make all 14 rules load (7 fail today: `t1033_*` ×2, `t1053_schtasks_encoded/_xml`, `t1055_uncommon_source`, `t1059_powershell_encoded/_patterns`; cause: `sigma-rule-matcher` cannot evaluate nested selections or null values); review the 4 deprecated rules (PsExec ×2, whoami ×2); note `t1021_psexec_*` only match `PSEXESVC.exe`, which the T1021.002 recording does not contain
+- [x] Log rule-load / match errors instead of silently skipping them; make all 14 rules load. `sigma-rule-matcher` is replaced by `scan_service/sigma_matcher.py`: it evaluates pySigma's own parsed condition tree (list-of-maps selections, `null`, numbers, `contains`/`startswith`/`endswith`/`all`, `1 of`/`all of`, keywords, regex, CIDR) and honours the Sysmon logsource (`process_creation` = EventID 1, `process_access` = 10, `create_remote_thread` = 8). Same results as the old library on all 147,071 recorded events for the 7 rules it could load. `SigmaScanEngine` logs load errors (`load_errors`) and match errors (`match_errors`, once per rule). All 14 load; on the full recordings `t1033_whoami` (24), `t1059_powershell_encoded` (6) and `t1059_powershell_patterns` (3) now fire, while `t1033_whoami_system`, `t1053_schtasks_encoded/_xml`, `t1055_uncommon_source`, `t1055_cobalt_strike`, `t1059_powershell_obfuscated` and both `t1021_psexec_*` match nothing in these recordings (PsExec rules need `PSEXESVC.exe`). The 4 deprecated rules (PsExec ×2, whoami ×2) are kept as they are. `tests/test_sigma_matcher.py`
 - [ ] Re-run `scripts/slice_logs.py` once the rules load: anchors should come from Sigma, background must still have zero hits
 - [ ] Move `test_scan_engine.py` into `backend/tests/` as pytest
 - [ ] Tier-2 Isolation Forest (train on the background slices)
@@ -611,3 +611,4 @@ Larger local models · more knowledge sources (CVE, threat intel feeds) · advan
 | 2026-12-10 | 3 | Item B: `POST /logs/ingest` (XML or JSON batches, all-or-nothing validation) on a shared `EventPipeline` that replay now uses too; 29 ingest tests, 143 backend tests pass |
 | 2026-12-10 | 3 | Item C: replay loop (`/replay/start`, `/stop`, `/status`) with attacks mixed into background slices, one loop at a time, plus `scripts/replay_logs.py`; 27 tests, 170 backend tests pass |
 | 2026-12-10 | 3 | Item D: ChromaDB healthcheck + named volume (pinned image, data survives a restart), Ollama behind the `local-llm` profile, LLM/Chroma variables in `.env.example`, start commands in `docs/DEMO.md`. Phase 3 checklist complete |
+| 2026-12-10 | 4 | Item 1: all 14 Sigma rules load. Own matcher on pySigma's condition tree replaces `sigma-rule-matcher` (dropped from requirements), Sysmon logsource honoured, load/match errors logged; parity with the old library on 147,071 events; background slices still raise nothing; 191 backend tests pass |
