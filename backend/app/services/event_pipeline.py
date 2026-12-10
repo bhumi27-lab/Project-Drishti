@@ -1,0 +1,80 @@
+"""What happens to one event once it is normalised: save, announce, hand to the Watcher.
+
+Both the replayer (``/replay/*``) and live ingest (``POST /logs/ingest``) push their
+events through ``EventPipeline.process``, so the two paths cannot drift apart: the
+same row is stored, the same ``log`` message goes out on the WebSocket, and the same
+Watcher-lite checks it.
+"""
+
+import logging
+from collections.abc import Awaitable, Callable, Iterable
+from functools import lru_cache
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+from starlette.concurrency import run_in_threadpool
+
+from app.core.config import PROJECT_ROOT
+from app.db.live_models import Log
+from app.schemas.event import NormalizedEvent
+from app.schemas.log import LogOut
+from app.services.event_hub import EventHub, get_hub
+from app.services.log_service import save_event
+
+log = logging.getLogger(__name__)
+
+REPLAY_DIR = PROJECT_ROOT / "data" / "replay"
+SIGMA_RULES_DIR = PROJECT_ROOT / "backend" / "app" / "scan_service" / "Rules"
+
+EventHandler = Callable[[NormalizedEvent, LogOut], Awaitable[None]]
+
+
+class EventPipeline:
+    def __init__(self, session_factory: "sessionmaker[Session]", hub: EventHub, on_event: EventHandler | None = None) -> None:
+        self._session_factory = session_factory
+        self._hub = hub
+        self._on_event = on_event
+
+    def persist(self, event: NormalizedEvent) -> LogOut:
+        """Store one event (blocking; ``process`` runs it in a worker thread)."""
+        with self._session_factory() as db:
+            return LogOut.from_record(save_event(db, event))
+
+    def existing_ids(self, ids: Iterable[UUID]) -> set[UUID]:
+        """Which of these event ids are already stored (blocking)."""
+        wanted = list(ids)
+        if not wanted:
+            return set()
+        with self._session_factory() as db:
+            return set(db.scalars(select(Log.id).where(Log.id.in_(wanted))))
+
+    async def process(self, event: NormalizedEvent) -> LogOut:
+        """Save, broadcast as a ``log`` message, then let the Watcher look at it.
+
+        A storage error propagates. A Watcher error is logged and swallowed: a
+        detection bug must not stop the stream or lose the event.
+        """
+        out = await run_in_threadpool(self.persist, event)
+        self._hub.publish("log", out)
+        if self._on_event is not None:
+            try:
+                await self._on_event(event, out)
+            except Exception:
+                log.exception("event handler failed for log %s", out.id)
+        return out
+
+
+@lru_cache
+def get_event_pipeline() -> EventPipeline:
+    """The app's pipeline, wired to the Watcher. One instance, so replay and ingest share its alert merging."""
+    from app.agents.watcher import WatcherLite, fallback_techniques_from_manifest
+    from app.db.session import SessionLocal  # lazy: needs the database settings
+    from app.ingest.slicing import load_sigma_rules
+
+    hub = get_hub()
+    rules = load_sigma_rules(SIGMA_RULES_DIR)
+    if rules.failed:
+        log.warning("%d Sigma rule(s) cannot load and are skipped: %s", len(rules.failed), ", ".join(rules.failed))
+    watcher = WatcherLite(SessionLocal, hub, rules, fallback_techniques_from_manifest(REPLAY_DIR))
+    return EventPipeline(SessionLocal, hub, on_event=watcher.handle)

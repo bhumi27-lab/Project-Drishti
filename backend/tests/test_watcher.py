@@ -10,7 +10,7 @@ import yaml
 from app.agents.watcher import WatcherLite, fallback_techniques_from_manifest
 from app.ingest.normalize import normalize_file
 from app.services.log_service import save_event
-from app.services.replay_service import REPLAY_DIR
+from app.services.event_pipeline import REPLAY_DIR
 from tests.conftest import wait_until
 
 MANIFEST = yaml.safe_load((REPLAY_DIR / "manifest.yaml").read_text(encoding="utf-8"))

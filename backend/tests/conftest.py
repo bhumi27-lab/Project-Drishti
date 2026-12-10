@@ -85,7 +85,7 @@ def hub():
 def sigma_rules():
     """The Sigma rules, loaded once (loading takes about a second)."""
     from app.ingest.slicing import load_sigma_rules
-    from app.services.replay_service import SIGMA_RULES_DIR
+    from app.services.event_pipeline import SIGMA_RULES_DIR
 
     return load_sigma_rules(SIGMA_RULES_DIR)
 
@@ -94,7 +94,7 @@ def sigma_rules():
 def watcher(hub, sigma_rules):
     from app.agents.watcher import WatcherLite, fallback_techniques_from_manifest
     from app.db.session import SessionLocal
-    from app.services.replay_service import REPLAY_DIR
+    from app.services.event_pipeline import REPLAY_DIR
 
     return WatcherLite(SessionLocal, hub, sigma_rules, fallback_techniques_from_manifest(REPLAY_DIR))
 
@@ -115,10 +115,12 @@ def api_client(hub, replay_service) -> Iterator["TestClient"]:  # noqa: F821
 
     from app.main import app
     from app.services.event_hub import get_hub
+    from app.services.event_pipeline import get_event_pipeline
     from app.services.replay_service import get_replay_service
 
     app.dependency_overrides[get_hub] = lambda: hub
     app.dependency_overrides[get_replay_service] = lambda: replay_service
+    app.dependency_overrides[get_event_pipeline] = lambda: replay_service.pipeline  # ingest shares replay's pipeline
     with TestClient(app) as client:  # `with` keeps one event loop alive, so replay tasks keep running
         yield client
     app.dependency_overrides.clear()

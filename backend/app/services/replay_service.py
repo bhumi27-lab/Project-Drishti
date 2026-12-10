@@ -13,7 +13,7 @@ capped at ``MAX_GAP_SECONDS``. A very short attack is stretched to at least
 import asyncio
 import logging
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -22,23 +22,17 @@ from typing import Literal
 
 import yaml
 from sqlalchemy.orm import Session, sessionmaker
-from starlette.concurrency import run_in_threadpool
 
-from app.core.config import PROJECT_ROOT
 from app.ingest.normalize import normalize_file
 from app.schemas.event import NormalizedEvent
-from app.schemas.log import LogOut
 from app.schemas.replay import ReplayRunOut, ScenarioInfo
 from app.services.event_hub import EventHub, get_hub
-from app.services.log_service import save_event
+from app.services.event_pipeline import REPLAY_DIR, EventHandler, EventPipeline, get_event_pipeline
 
 log = logging.getLogger(__name__)
 
-REPLAY_DIR = PROJECT_ROOT / "data" / "replay"
 MAX_GAP_SECONDS = 2.0
-SIGMA_RULES_DIR = PROJECT_ROOT / "backend" / "app" / "scan_service" / "Rules"
 
-EventHandler = Callable[[NormalizedEvent, LogOut], Awaitable[None]]
 RunStatus = Literal["running", "done", "failed", "cancelled"]
 
 
@@ -104,11 +98,10 @@ class ReplayService:
         hub: EventHub,
         replay_dir: Path = REPLAY_DIR,
         on_event: EventHandler | None = None,
+        pipeline: EventPipeline | None = None,
     ) -> None:
-        self._session_factory = session_factory
-        self._hub = hub
+        self.pipeline = pipeline or EventPipeline(session_factory, hub, on_event)  # save + broadcast + Watcher
         self._dir = replay_dir
-        self._on_event = on_event
         self.runs: dict[str, ReplayRun] = {}
 
     # --- manifest --------------------------------------------------------------
@@ -176,13 +169,7 @@ class ReplayService:
                 if wait > 0:
                     await asyncio.sleep(wait)
                 stamped = event.model_copy(update={"timestamp": datetime.now(UTC)})
-                out = await run_in_threadpool(self._persist, stamped)
-                self._hub.publish("log", out)
-                if self._on_event is not None:
-                    try:
-                        await self._on_event(stamped, out)
-                    except Exception:  # a Watcher bug must not stop the replay
-                        log.exception("event handler failed for log %s", out.id)
+                await self.pipeline.process(stamped)
                 run.played += 1
             run.status = "done"
         except asyncio.CancelledError:
@@ -193,10 +180,6 @@ class ReplayService:
             run.error = str(exc)
             log.exception("replay %s (%s) failed", run.run_id, run.scenario)
 
-    def _persist(self, event: NormalizedEvent) -> LogOut:
-        with self._session_factory() as db:
-            return LogOut.from_record(save_event(db, event))
-
     async def shutdown(self) -> None:
         tasks = [r.task for r in self.runs.values() if r.task is not None and not r.task.done()]
         for t in tasks:
@@ -206,14 +189,8 @@ class ReplayService:
 
 @lru_cache
 def get_replay_service() -> ReplayService:
-    """The app's replay service, wired to the Watcher: every replayed event is checked for detections."""
-    from app.agents.watcher import WatcherLite, fallback_techniques_from_manifest
+    """The app's replay service, on the shared pipeline (so every replayed event is checked by the Watcher)."""
     from app.db.session import SessionLocal  # lazy: needs the database settings
-    from app.ingest.slicing import load_sigma_rules
 
-    hub = get_hub()
-    rules = load_sigma_rules(SIGMA_RULES_DIR)
-    if rules.failed:
-        log.warning("%d Sigma rule(s) cannot load and are skipped: %s", len(rules.failed), ", ".join(rules.failed))
-    watcher = WatcherLite(SessionLocal, hub, rules, fallback_techniques_from_manifest(REPLAY_DIR))
-    return ReplayService(SessionLocal, hub, on_event=watcher.handle)
+    pipeline = get_event_pipeline()
+    return ReplayService(SessionLocal, get_hub(), pipeline=pipeline)

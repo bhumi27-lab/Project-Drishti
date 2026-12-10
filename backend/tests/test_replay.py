@@ -168,7 +168,7 @@ def test_a_failing_database_marks_the_run_failed_and_nothing_crashes(api_client,
     def boom(_event):
         raise RuntimeError("database is down")
 
-    monkeypatch.setattr(replay_service, "_persist", boom)
+    monkeypatch.setattr(replay_service.pipeline, "persist", boom)
     run = api_client.post("/api/v1/replay/scenario", json={"scenario": "T1021.002", **FAST}).json()
     assert wait_until(lambda: replay_service.runs[run["run_id"]].status == "failed")
     assert "database is down" in replay_service.runs[run["run_id"]].error
