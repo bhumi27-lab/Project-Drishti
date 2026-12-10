@@ -24,7 +24,7 @@ Security teams drown in alerts, investigate slowly, and use separate tools for d
 | # | Stage | Verb | What it does | Main tech |
 |---|---|---|---|---|
 | 1 | **Watcher** | SEE | Ingests logs, filters noise, detects anomalies, pulls historical context | Sigma rules (SigmaScanEngine) + Isolation Forest, PostgreSQL |
-| 2 | **Detective** | UNDERSTAND | Investigates the alert: retrieves MITRE ATT&CK patterns, reasons with the LLM, can ask Watcher for more context | ChromaDB, Ollama + Llama 3.2 3B |
+| 2 | **Detective** | UNDERSTAND | Investigates the alert: retrieves MITRE ATT&CK patterns, reasons with the LLM, can ask Watcher for more context | ChromaDB, LLM behind one `LLMProvider` (default: Ollama + Llama 3.2 3B) |
 | 3 | **Confidence Gate** | DECIDE | Combines evidence into a score. **> 80% → autonomous**; **< 80% → human approval** | Scoring function |
 | 4 | **Bouncer** | DEFEND | Executes a controlled response (block IP, kill process, isolate host), logs everything | Mitigation adapters (**simulated by default**) |
 
@@ -43,7 +43,7 @@ Two key ideas to show off:
 - One common event format (normalized Sysmon event) for everything the Watcher reads
 - The 4 pipeline stages wired together with LangGraph
 - RAG over the MITRE ATT&CK Enterprise dataset in ChromaDB
-- Local LLM (Llama 3.2 3B via Ollama), with no cloud LLM APIs
+- LLM behind one `LLMProvider` interface, chosen by config (`LLM_PROVIDER=ollama|nemotron`): **Ollama + Llama 3.2 3B (local) is the default**; NVIDIA Nemotron Super (API) is an opt-in alternative that is off unless configured and keyed in `.env`
 - Human approval queue for low-confidence verdicts
 - Simulated mitigation that records block IP / kill process / isolate host (real firewall only behind an explicit flag)
 - Audit trail of every decision
@@ -65,7 +65,7 @@ Two key ideas to show off:
 | Charts | Recharts | Use sparingly |
 | Backend | FastAPI (Python 3.11+) | Pydantic v2, Uvicorn |
 | Orchestration | LangGraph | Shared `IncidentState` passed between nodes |
-| LLM | Llama 3.2 3B (quantized) | Served by Ollama locally |
+| LLM | One `LLMProvider` interface, two implementations, chosen by config (`LLM_PROVIDER`): **Ollama** serving Llama 3.2 3B (quantized), local, default; **NVIDIA Nemotron Super** via API, opt-in | Detective code only sees `LLMProvider`; with Nemotron, alert text leaves the machine, so the offline demo and evaluation baseline use Ollama |
 | Embeddings | `nomic-embed-text` via Ollama (fallback: `all-MiniLM-L6-v2`) | |
 | Vector DB | ChromaDB | MITRE ATT&CK techniques |
 | Relational DB | PostgreSQL | SQLAlchemy 2 + Alembic |
@@ -122,7 +122,7 @@ Project-Drishti/
 │   │   ├── ingest/               # sysmon_xml.py (parser), normalize.py (-> NormalizedEvent), slicing.py (replay slices)
 │   │   ├── orchestration/        # state.py, graph.py
 │   │   ├── rag/                  # ingest_mitre.py, retriever.py
-│   │   ├── llm/                  # ollama_client.py, prompts/
+│   │   ├── llm/                  # provider.py (LLMProvider), ollama_client.py, nemotron_client.py, prompts/
 │   │   ├── mitigation/           # base.py, simulated.py (block_ip, kill_process, isolate_host), windows_firewall.py (disabled), iptables.py (disabled)
 │   │   ├── db/                   # models.py, session.py, migrations/
 │   │   ├── schemas/              # Pydantic models (incl. event.py: NormalizedEvent)
@@ -233,7 +233,7 @@ For one incident:
 - Timeline of stages (Watcher → Detective → Gate → Bouncer/Human)
 - Detective reasoning summary, MITRE matches with similarity scores, related events
 - "Context requests" panel showing Detective → Watcher back-and-forth
-- Confidence breakdown (which factors contributed)
+- Confidence breakdown (which factors contributed and the weights actually used)
 - Action taken + audit entries
 
 ### 6.5 Approvals (`/approvals`)
@@ -303,18 +303,25 @@ watcher ─► detective ─┬─► confidence_gate ─┬─► bouncer ─�
 
 **Detective**
 - Starts from the Sigma hint: looks up the hinted technique ids in ChromaDB directly, plus a semantic top-3 search built from the alert (process, parent, command line, event type)
-- Prompts Llama 3.2 with: alert + Sigma hint (marked as unverified) + related events + MITRE matches. It must return **strict JSON** (validated by Pydantic; retry once on bad JSON), including `agrees_with_hint` and a reason when it disagrees. RAG + Llama confirm and explain; the hint never decides alone.
+- Prompts the LLM (through `LLMProvider`, section 3; Llama 3.2 3B by default) with: alert + Sigma hint (marked as unverified) + related events + MITRE matches. It must return **strict JSON** (validated by Pydantic; retry once on bad JSON), including `agrees_with_hint` and a reason when it disagrees. RAG + Llama confirm and explain; the hint never decides alone.
 - If `needs_more_context` is true, it sets `context_query` and the graph loops to Watcher (max 2 times)
 - Output: `llm_verdict`
 
 **Confidence Gate**
-- Initial formula (to be calibrated in Phase 8):
-  `confidence = 0.30·anomaly_score + 0.30·top_mitre_similarity + 0.30·llm_confidence + 0.10·history_signal`
-- `anomaly_score = max(sigma_level_score, isolation_forest_score)`, with Sigma level low 0.40 / medium 0.60 / high 0.85 / critical 0.95 (initial values)
-- `confidence ≥ threshold (0.80)` and malicious → `auto`
-- `0.40 ≤ confidence < threshold` → `human`
-- `< 0.40` and not malicious → `dismiss` (still logged)
-- Stores `confidence_breakdown` for the UI
+- Signals, each 0–1: `anomaly_score`, `top_mitre_similarity`, `llm_confidence`, `history_signal`
+- `anomaly_score = max(sigma_level_score, isolation_forest_score)` over whichever of the two exist, with Sigma level low 0.40 / medium 0.60 / high 0.85 / critical 0.95 (initial values)
+- **Baseline weights** (the starting point; Phase 8 learns and calibrates them): `anomaly 0.30, mitre 0.30, llm 0.30, history 0.10`, so `confidence = Σ weight·signal`. Examiner feedback (Phase I review, 2026-12-10): fixed equal weights are too rigid, so three dynamic rules sit on top of the baseline:
+  - **a) Missing signals are redistributed, not zeroed.** A signal that is unavailable (no Isolation Forest score and no Sigma level, so no anomaly score; no history for this host yet) is dropped, and its weight is shared across the available signals in proportion to their weights, so the weights used always sum to 1. Example: no history → `0.33 / 0.33 / 0.33`. If no signal is available at all, the incident goes to human review.
+  - **b) Disagreement guard.** If any two available signals differ by more than 0.5 (e.g. high anomaly but MITRE similarity 0.2), the incident goes to `human` **regardless of the total score**, even when the total is above the threshold or below the dismiss line.
+  - **c) Weight profile per detection type**, chosen from what the Watcher reported (the profile values below are initial and are replaced by the Phase 8 result):
+    | Profile | When | anomaly | mitre | llm | history |
+    |---|---|---|---|---|---|
+    | `default` | baseline | 0.30 | 0.30 | 0.30 | 0.10 |
+    | `sigma_precise` | a high or critical Sigma hit, rule is not deprecated: the hit is already precise, so the check is whether MITRE agrees | 0.20 | 0.40 | 0.30 | 0.10 |
+    | `iforest_only` | Isolation Forest alert with no Sigma hit: little rule evidence, so lean on anomaly strength and the LLM's reasoning | 0.35 | 0.15 | 0.40 | 0.10 |
+    Rule a) is applied to the chosen profile.
+- Routing, after rule b): `confidence ≥ threshold (0.80)` and malicious → `auto`; `0.40 ≤ confidence < threshold` → `human`; `< 0.40` and not malicious → `dismiss` (still logged)
+- `confidence_breakdown` records everything the UI and the audit log need to replay the decision: the raw signals, which were available, the profile name, **the weights actually used** (after redistribution), each signal's contribution, the disagreement flag and the final confidence
 
 **Bouncer**
 - Adapter interface: `execute(action) -> result`
@@ -334,7 +341,7 @@ watcher ─► detective ─┬─► confidence_gate ─┬─► bouncer ─�
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/health` | status of db, chroma, ollama |
+| GET | `/health` | status of db, chroma, the configured LLM provider |
 | POST | `/api/v1/logs/ingest` | ingest one or many events (`NormalizedEvent` or raw Sysmon XML) |
 | GET | `/api/v1/logs` | list/search logs (`q`, `host`, `event_id`, `scenario`, `alert_id`, `limit`) |
 | GET | `/api/v1/alerts` | list alerts |
@@ -461,13 +468,15 @@ This gives 3 auto, 2 human and 1 dismiss: every route of the gate is shown by re
 - [ ] Download MITRE ATT&CK Enterprise JSON into `data/mitre/`
 - [ ] `ingest_mitre.py`: technique id, name, tactic, description into ChromaDB
 - [ ] Retriever: direct lookup of hinted technique ids + semantic top-k with similarity
-- [ ] Ollama client + Detective prompt with strict JSON output (Sigma hint marked unverified, `agrees_with_hint`)
+- [ ] `LLMProvider` interface (`llm/provider.py`: one `generate_json(prompt) -> text` style method plus `health()`), `OllamaProvider` (default, Llama 3.2 3B) and `NemotronProvider` (NVIDIA Nemotron Super API; key from `.env`, never in git), selected by `LLM_PROVIDER`; the Detective and `/health` only use the interface; tests run on a fake provider
+- [ ] Detective prompt with strict JSON output (Sigma hint marked unverified, `agrees_with_hint`), validated the same way whichever provider answers
 - [ ] Context-request loop (max 2)
 - [ ] Tests with fixed sample alerts from each of the 6 scenarios
 
 ### Phase 6 — Orchestration, Gate, Bouncer, Human-in-the-loop
 - [ ] `IncidentState` + LangGraph graph (section 7.3)
 - [ ] Confidence Gate with breakdown (`anomaly_score` from Sigma level + Isolation Forest)
+- [ ] Dynamic gate rules from the Phase I review (section 7.4), each with unit tests: a) redistribute the weight of unavailable signals proportionally (weights used always sum to 1; no signal at all → human), b) disagreement guard (any two signals more than 0.5 apart → human, whatever the total), c) per-detection-type weight profiles (`default`, `sigma_precise`, `iforest_only`); `confidence_breakdown` stores the weights actually used
 - [ ] Bouncer simulated actions `block_ip`, `kill_process`, `isolate_host` + allowlist guard (IPs and hosts)
 - [ ] Replayer honours actions (drops events from blocked IPs, killed processes, isolated hosts)
 - [ ] Human review pause/resume via the Approvals API
@@ -493,6 +502,7 @@ This gives 3 auto, 2 human and 1 dismiss: every route of the gate is shown by re
   - Explanation quality: each incident scored 1–5 by the team on a fixed rubric (right technique, evidence cited, action justified); Sigma-only = rule title + tags
   - Response time: first malicious event → alert → decision → (simulated) action
 - [ ] Calibrate the 80% threshold, gate weights and Sigma level scores; record it in `docs/decisions.md`
+- [ ] Learn the gate weights from analyst Approve/Reject decisions (logistic regression on the four signals, per profile if there is enough data), compare learned vs fixed weights (routing agreement, auto/human split, errors on the labelled replay data), and record the result and the weights chosen in `docs/decisions.md`
 - [ ] Results table + charts in `evaluation/results/`
 
 ### Phase 9 — Demo, docs, polish
@@ -552,6 +562,8 @@ This gives 3 auto, 2 human and 1 dismiss: every route of the gate is shown by re
 | Risk | Mitigation |
 |---|---|
 | Llama 3.2 3B gives weak or inconsistent reasoning | Strict JSON schema, low temperature, few-shot examples, RAG grounding, confidence gate sends doubtful cases to a human |
+| Nemotron (API) provider sends alert text off the machine, and needs network + a key | Off by default; Ollama is the default and the offline-demo and evaluation provider; the key lives only in `.env`; same `LLMProvider` interface and same JSON validation, so switching is config only |
+| Gate weights look arbitrary to examiners | Dynamic rules (redistribution, disagreement guard, profiles) and Phase 8 weight learning, with the learned-vs-fixed comparison in `docs/decisions.md` |
 | Slow LLM on a laptop | Watcher filters first; only alerts reach the LLM; cache embeddings; show latency honestly |
 | Bad JSON from the LLM | Pydantic validation + one retry + fallback to human review |
 | Firewall action locks out the dev machine | Simulated mode default + allowlist |
@@ -594,3 +606,4 @@ Larger local models · more knowledge sources (CVE, threat intel feeds) · advan
 | 2026-10-23 | 1 (v2) | Coral #FF5A4E as a sparing text accent: headline italic words, stage labels, key example values |
 | 2026-12-09 | 3–9 (plan) | Team decision: merge Vedang's Sigma scan engine into the multi-agent plan. Pipeline, LangGraph, human-in-the-loop and frontend unchanged. Log source is now a replayer of real recorded Sysmon attack logs (slices in `data/replay/`) over normal background activity (`replay_logs.py`, `/replay/*` replace the simulator); new `NormalizedEvent` format + Sysmon-shaped `logs` table; Watcher Tier 1 = SigmaScanEngine event by event, Tier 2 = Isolation Forest on background; Sigma hit + MITRE tags are a hint the Detective confirms; Bouncer adds simulated `kill_process`, `isolate_host`; section 8 = Vedang's 6 techniques (routes proposed); Phase 8 adds a Sigma-only vs full Drishti baseline. Frontend mocks follow in Phase 7 |
 | 2026-12-09 | 3 (demo slice) | End-to-end demo slice for the Phase I exam: migration for `logs` + `alerts`, `POST /replay/scenario` (10x, stretched to at least 8 s), `GET /logs`, `GET /alerts`, `WS /ws/events`, Watcher-lite (Sigma + manifest fallback checks, merged per host + rule in 60 s), frontend `VITE_USE_MOCKS` flag with live Logs, Alerts and Run scenario, `docs/DEMO.md`. 103 backend tests |
+| 2026-12-10 | Review | Phase I review done, demo branch merged. Examiner feedback on dynamic gate weights added to the plan: fixed 0.30/0.30/0.30/0.10 is now the baseline, plus missing-signal redistribution, a disagreement guard and per-detection-type weight profiles (section 7.4, Phase 6 with unit tests), and weight learning from analyst decisions (Phase 8). LLM is now pluggable through one `LLMProvider` (Ollama default, NVIDIA Nemotron Super API opt-in) in sections 1–3, Phase 5 and the risks |
