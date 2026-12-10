@@ -21,8 +21,8 @@ FAST = {"speed": 100_000, "min_duration_seconds": 0}
 EXPECTED = {
     "T1003.001": {"sigma:t1003_lsass_memdump.yml", "sigma:t1003_lsass_comsvcs.yml"},
     "T1021.002": {"fallback:T1021.002"},
-    "T1033": {"sigma:t1033_whoami.yml", "fallback:T1033", "fallback:T1059"},
-    "T1053.005": {"sigma:t1053_schtasks.yml", "sigma:t1033_whoami.yml", "fallback:T1033", "fallback:T1059"},
+    "T1033": {"sigma:t1033_whoami.yml", "fallback:T1059"},
+    "T1053.005": {"sigma:t1053_schtasks.yml", "sigma:t1033_whoami.yml", "fallback:T1059"},
     "T1055": {"fallback:T1055", "sigma:t1003_lsass_memdump.yml"},
     "T1059": {"fallback:T1059"},
 }
@@ -60,9 +60,9 @@ def test_detection_ignores_the_scenario_label(pure_watcher: WatcherLite) -> None
 
 
 def test_fallbacks_only_for_techniques_the_manifest_lists(sigma_rules) -> None:
-    assert fallback_techniques_from_manifest(REPLAY_DIR) == {"T1021.002", "T1033", "T1055", "T1059"}
+    assert fallback_techniques_from_manifest(REPLAY_DIR) == {"T1021.002", "T1055", "T1059"}  # T1033 is caught by real Sigma now
     w = WatcherLite(None, None, sigma_rules, fallback_techniques=())  # type: ignore[arg-type]
-    assert detections(w, "attacks/T1059.xml") == set()  # no Sigma rule loads for it, and fallback is off
+    assert detections(w, "attacks/T1059.xml") == set()  # no Sigma rule fires on it, and fallback is off
 
 
 def test_detection_details(pure_watcher: WatcherLite) -> None:
@@ -141,9 +141,9 @@ def test_a_late_hit_opens_a_new_alert(client, watcher) -> None:
     asyncio.run(feed())
     alerts = sorted(client.get("/api/v1/alerts", params={"technique": "T1033"}).json(), key=lambda a: a["first_seen"])
     by_rule: dict[str, list[int]] = {}
-    for a in alerts:  # the whoami event trips the Sigma rule and the fallback check: each merges on its own
+    for a in alerts:  # one alert per rule (the Sigma whoami rule; the T1033 fallback is off now)
         by_rule.setdefault(a["rule_title"], []).append(a["hit_count"])
-    assert by_rule and all(counts == [2, 1] for counts in by_rule.values()), by_rule
+    assert by_rule == {"Whoami Utility Execution": [2, 1]}, by_rule
 
 
 def test_alerts_filters(client, replay_service) -> None:

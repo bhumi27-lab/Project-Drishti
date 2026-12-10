@@ -10,17 +10,17 @@ sigma:
   - t1003_lsass_memdump.yml
   - t1021_psexec_client.yml
   - t1021_psexec_service.yml
-  - t1053_schtasks.yml
-  - t1055_cobalt_strike.yml
-  - t1059_powershell_obfuscated.yml
-  rules_failed_to_load:
   - t1033_whoami.yml
   - t1033_whoami_system.yml
+  - t1053_schtasks.yml
   - t1053_schtasks_encoded.yml
   - t1053_schtasks_xml.yml
+  - t1055_cobalt_strike.yml
   - t1055_uncommon_source.yml
   - t1059_powershell_encoded.yml
+  - t1059_powershell_obfuscated.yml
   - t1059_powershell_patterns.yml
+  rules_failed_to_load: []
 scenarios:
 - scenario: T1003.001
   name: LSASS memory dumping
@@ -78,8 +78,9 @@ scenarios:
   events: 225
   bytes: 419161
   span_seconds: 1.7
-  anchor: fallback
-  sigma_rules: []
+  anchor: sigma
+  sigma_rules:
+  - t1033_whoami.yml
   attack_window:
     start: '2020-12-04T14:34:45.181Z'
     end: '2020-12-04T14:34:45.891Z'

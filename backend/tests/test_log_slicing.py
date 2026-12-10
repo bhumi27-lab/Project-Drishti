@@ -202,3 +202,23 @@ def test_background_slices_are_clean(manifest: dict) -> None:
         for e in events:
             assert not is_suspicious(e.parsed), (b["file"], e.parsed.get("Image"))
             assert rules.match_event(e.parsed) == [], (b["file"], e.parsed.get("Image"))
+
+
+def test_background_is_clean_under_all_fourteen_rules(manifest: dict) -> None:
+    rules = load_sigma_rules(RULES_DIR)
+    assert len(rules.loaded) == 14 and rules.failed == []
+    assert manifest["sigma"]["rules_failed_to_load"] == [] and len(manifest["sigma"]["rules_loaded"]) == 14
+
+
+def test_anchors_come_from_real_sigma_wherever_a_rule_fires(manifest: dict) -> None:
+    """`anchor: sigma` iff one of the scenario's own rules (t<NNNN>_*.yml) fires on its slice; fallback only where none does."""
+    rules = load_sigma_rules(RULES_DIR)
+    for s in manifest["scenarios"]:
+        prefix = f"t{s['scenario'].split('.')[0][1:]}_"
+        fired = {h.rule_file for e in normalize_file(REPLAY / s["file"]) for h in rules.match_event(e.parsed) if h.rule_file.startswith(prefix)}
+        if s["anchor"] == "sigma":
+            assert fired and set(s["sigma_rules"]) <= fired, s["scenario"]
+        else:
+            assert s["anchor"] == "fallback" and fired == set() and s["sigma_rules"] == [], s["scenario"]
+    anchors = {s["scenario"]: s["anchor"] for s in manifest["scenarios"]}
+    assert anchors == {"T1003.001": "sigma", "T1033": "sigma", "T1053.005": "sigma", "T1021.002": "fallback", "T1055": "fallback", "T1059": "fallback"}

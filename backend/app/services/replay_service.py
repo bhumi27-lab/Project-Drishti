@@ -198,7 +198,15 @@ class ReplayService:
             wait = start + due - loop.time()  # absolute schedule: no drift from slow inserts
             if wait > 0:
                 await asyncio.sleep(wait)
-            await self.pipeline.process(event.model_copy(update={"timestamp": datetime.now(UTC)}))
+            in_flight = asyncio.ensure_future(self.pipeline.process(event.model_copy(update={"timestamp": datetime.now(UTC)})))
+            try:
+                await asyncio.shield(in_flight)
+            except asyncio.CancelledError:
+                # Stopped mid-event: let this one finish (stored, broadcast, checked) and count it, then stop.
+                # Otherwise an event could be stored but not counted, or stored but never seen by the Watcher.
+                await in_flight
+                on_played()
+                raise
             on_played()
 
     async def _play(self, run: ReplayRun, events: list[NormalizedEvent], delays: list[float]) -> None:
