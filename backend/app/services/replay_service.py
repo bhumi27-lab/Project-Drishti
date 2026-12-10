@@ -13,7 +13,7 @@ capped at ``MAX_GAP_SECONDS``. A very short attack is stretched to at least
 import asyncio
 import logging
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -23,15 +23,20 @@ from typing import Literal
 import yaml
 from sqlalchemy.orm import Session, sessionmaker
 
+from starlette.concurrency import run_in_threadpool
+
 from app.ingest.normalize import normalize_file
 from app.schemas.event import NormalizedEvent
-from app.schemas.replay import ReplayRunOut, ScenarioInfo
+from app.schemas.event import SCENARIO_BACKGROUND
+from app.schemas.replay import ReplayRunOut, ReplayStartRequest, ReplayStatusOut, ScenarioInfo
 from app.services.event_hub import EventHub, get_hub
 from app.services.event_pipeline import REPLAY_DIR, EventHandler, EventPipeline, get_event_pipeline
 
 log = logging.getLogger(__name__)
 
 MAX_GAP_SECONDS = 2.0
+ATTACK_MIN_SPEED = 10.0  # inside the loop, attacks play at least this fast (their gaps are capped at MAX_GAP_SECONDS anyway)
+LOOP_PAUSE_SECONDS = 0.05  # between slices, so a very high speed cannot spin the loop
 
 RunStatus = Literal["running", "done", "failed", "cancelled"]
 
@@ -91,6 +96,30 @@ class ReplayRun:
         )
 
 
+class LoopAlreadyRunning(RuntimeError):
+    """``/replay/start`` while a loop is already running."""
+
+
+@dataclass
+class LoopRun:
+    """The replay loop's settings and counters (there is at most one running)."""
+
+    speed: float
+    attack_every: int
+    scenarios: list[str]
+    max_slices: int | None
+    attack_min_duration: float
+    started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    state: Literal["running", "stopped", "done", "failed"] = "running"
+    slices_played: int = 0
+    attacks_played: int = 0
+    events_played: int = 0
+    current: str | None = None
+    last_attack: str | None = None
+    error: str | None = None
+    task: "asyncio.Task[None] | None" = field(default=None, repr=False)
+
+
 class ReplayService:
     def __init__(
         self,
@@ -103,6 +132,7 @@ class ReplayService:
         self.pipeline = pipeline or EventPipeline(session_factory, hub, on_event)  # save + broadcast + Watcher
         self._dir = replay_dir
         self.runs: dict[str, ReplayRun] = {}
+        self.loop_run: LoopRun | None = None  # the current or most recent loop
 
     # --- manifest --------------------------------------------------------------
 
@@ -158,19 +188,25 @@ class ReplayService:
         run.task = asyncio.get_running_loop().create_task(self._play(run, events, delays))
         return run
 
-    async def _play(self, run: ReplayRun, events: list[NormalizedEvent], delays: list[float]) -> None:
+    async def _stream(self, events: list[NormalizedEvent], delays: list[float], on_played: Callable[[], None]) -> None:
+        """Play events on their schedule: each is re-stamped to now and goes through the shared pipeline."""
         loop = asyncio.get_running_loop()
         start = loop.time()
         due = 0.0
+        for event, delay in zip(events, delays):
+            due += delay
+            wait = start + due - loop.time()  # absolute schedule: no drift from slow inserts
+            if wait > 0:
+                await asyncio.sleep(wait)
+            await self.pipeline.process(event.model_copy(update={"timestamp": datetime.now(UTC)}))
+            on_played()
+
+    async def _play(self, run: ReplayRun, events: list[NormalizedEvent], delays: list[float]) -> None:
+        def played() -> None:
+            run.played += 1
+
         try:
-            for event, delay in zip(events, delays):
-                due += delay
-                wait = start + due - loop.time()  # absolute schedule: no drift from slow inserts
-                if wait > 0:
-                    await asyncio.sleep(wait)
-                stamped = event.model_copy(update={"timestamp": datetime.now(UTC)})
-                await self.pipeline.process(stamped)
-                run.played += 1
+            await self._stream(events, delays, played)
             run.status = "done"
         except asyncio.CancelledError:
             run.status = "cancelled"
@@ -180,8 +216,110 @@ class ReplayService:
             run.error = str(exc)
             log.exception("replay %s (%s) failed", run.run_id, run.scenario)
 
+    # --- the loop (/replay/start, /stop, /status) ----------------------------------------
+
+    def start_loop(self, req: ReplayStartRequest) -> LoopRun:
+        """Start the background loop. One at a time. Must run inside the event loop."""
+        if self.loop_run is not None and self.loop_run.state == "running":
+            raise LoopAlreadyRunning("a replay loop is already running; stop it first")
+        manifest = self._manifest()
+        backgrounds = list(manifest.get("background") or [])
+        if not backgrounds:
+            raise ReplayDataError("the manifest has no background slices. Run scripts/slice_logs.py")
+        known = {s["scenario"]: s for s in manifest["scenarios"]}
+        wanted = req.scenarios if req.scenarios is not None else list(known)
+        for name in wanted:
+            if name not in known:
+                raise ScenarioNotFound(name)
+        attacks = [known[n] for n in wanted]
+        for entry in [*backgrounds, *attacks]:
+            if not (self._dir / entry["file"]).is_file():
+                raise ReplayDataError(f"slice file missing: {self._dir / entry['file']}")
+
+        st = LoopRun(
+            speed=req.speed,
+            attack_every=req.attack_every_slices,
+            scenarios=wanted,
+            max_slices=req.max_slices,
+            attack_min_duration=req.attack_min_duration_seconds,
+        )
+        self.loop_run = st
+        st.task = asyncio.get_running_loop().create_task(self._run_loop(st, backgrounds, attacks))
+        return st
+
+    async def stop_loop(self) -> LoopRun | None:
+        """Stop the loop (if any) and wait until it has. Events already played stay stored."""
+        st = self.loop_run
+        if st is not None and st.task is not None and not st.task.done():
+            st.task.cancel()
+            await asyncio.gather(st.task, return_exceptions=True)
+        return st
+
+    async def _run_loop(self, st: LoopRun, backgrounds: list[dict], attacks: list[dict]) -> None:
+        since_attack = bg_i = atk_i = 0
+        try:
+            while st.max_slices is None or st.slices_played < st.max_slices:
+                is_attack = bool(attacks) and st.attack_every > 0 and since_attack >= st.attack_every
+                if is_attack:
+                    entry, label = attacks[atk_i % len(attacks)], attacks[atk_i % len(attacks)]["scenario"]
+                    atk_i += 1
+                    since_attack = 0
+                    speed, min_duration = max(st.speed, ATTACK_MIN_SPEED), st.attack_min_duration
+                else:
+                    entry, label = backgrounds[bg_i % len(backgrounds)], SCENARIO_BACKGROUND
+                    bg_i += 1
+                    since_attack += 1
+                    speed, min_duration = st.speed, 0.0
+
+                events = await run_in_threadpool(lambda: list(normalize_file(self._dir / entry["file"], scenario=label)))
+                delays = plan_delays([e.timestamp.timestamp() for e in events], speed, min_duration)
+                st.current = label if is_attack else f"background ({entry['host']})"
+
+                def played() -> None:
+                    st.events_played += 1
+
+                await self._stream(events, delays, played)
+                st.slices_played += 1
+                if is_attack:
+                    st.attacks_played += 1
+                    st.last_attack = label
+                await asyncio.sleep(LOOP_PAUSE_SECONDS)
+            st.state = "done"
+        except asyncio.CancelledError:
+            st.state = "stopped"
+            raise
+        except Exception as exc:
+            st.state = "failed"
+            st.error = str(exc)
+            log.exception("replay loop failed")
+        finally:
+            st.current = None
+
+    def loop_status(self) -> ReplayStatusOut:
+        st = self.loop_run
+        single = sum(1 for r in self.runs.values() if r.status == "running")
+        if st is None:
+            return ReplayStatusOut(running=False, state="idle", single_runs_active=single)
+        return ReplayStatusOut(
+            running=st.state == "running",
+            state=st.state,
+            speed=st.speed,
+            attack_every_slices=st.attack_every,
+            scenarios=st.scenarios,
+            started_at=st.started_at,
+            slices_played=st.slices_played,
+            attacks_played=st.attacks_played,
+            events_played=st.events_played,
+            current=st.current,
+            last_attack=st.last_attack,
+            error=st.error,
+            single_runs_active=single,
+        )
+
     async def shutdown(self) -> None:
         tasks = [r.task for r in self.runs.values() if r.task is not None and not r.task.done()]
+        if self.loop_run is not None and self.loop_run.task is not None and not self.loop_run.task.done():
+            tasks.append(self.loop_run.task)
         for t in tasks:
             t.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
