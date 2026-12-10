@@ -1,4 +1,10 @@
-# Stub: infrastructure only. Backend and frontend run on the host during development.
+# Infrastructure only. Backend and frontend run on the host during development.
+#
+#   docker compose up -d                          PostgreSQL + ChromaDB
+#   docker compose --profile local-llm up -d      ... plus Ollama (only if LLM_PROVIDER=ollama)
+#
+# Ollama sits behind a profile because the LLM can also be NVIDIA Nemotron over the API
+# (LLM_PROVIDER=nemotron), and Ollama is a multi-GB download that is not needed then.
 services:
   postgres:
     image: postgres:16-alpine
@@ -18,18 +24,39 @@ services:
       retries: 5
 
   chromadb:
-    image: chromadb/chroma:latest
+    # Version 1.4.4, pinned by digest (Docker Hub has no release tag for it): the chromadb client added in Phase 5 must match the server.
+    image: chromadb/chroma@sha256:1e0b73a187a28757c572acba508c46f48c9e8b0acaf5c20e6d95cdedce1acdf6
+    restart: unless-stopped
     ports:
-      - "8001:8000" # host 8001 so it does not clash with the FastAPI backend on 8000
+      - "${CHROMA_PORT:-8001}:8000" # host 8001 so it does not clash with the FastAPI backend on 8000; set CHROMA_PORT if 8001 is taken
     volumes:
-      - chroma_data:/data
+      - chroma_data:/data # the image stores its database in /data
+    healthcheck:
+      # The image has no curl or wget: ask the heartbeat endpoint over a raw TCP socket with bash.
+      test:
+        - CMD
+        - bash
+        - -c
+        - exec 3<>/dev/tcp/127.0.0.1/8000 && printf 'GET /api/v2/heartbeat HTTP/1.0\r\n\r\n' >&3 && grep -q '200 OK' <&3
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
   ollama:
     image: ollama/ollama:latest
+    profiles: ["local-llm"] # starts only with: docker compose --profile local-llm up -d
+    restart: unless-stopped
     ports:
       - "11434:11434"
     volumes:
       - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 15s
     # GPU (NVIDIA): uncomment
     # deploy:
     #   resources:

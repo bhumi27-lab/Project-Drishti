@@ -439,7 +439,7 @@ This gives 3 auto, 2 human and 1 dismiss: every route of the gate is shown by re
 > Phase 2 mocks still use the old ssh/web scenarios. They move to the Sysmon event format and the section 8 scenarios in Phase 7.
 
 ### Phase 3 — Backend foundation
-- [ ] Docker Compose: PostgreSQL, ChromaDB, Ollama up and running
+- [x] Docker Compose: PostgreSQL and ChromaDB (named volumes, healthchecks, ChromaDB on host port 8001 via `CHROMA_PORT`) start with `docker compose up -d`; Ollama is behind the `local-llm` profile (`docker compose --profile local-llm up -d`) because the LLM can also be Nemotron over the API; new variables in `.env.example` (`CHROMA_HOST`/`CHROMA_PORT`, `LLM_PROVIDER`, `OLLAMA_HOST`, `NVIDIA_API_KEY`). Start commands in `docs/DEMO.md`
 - [x] SQLAlchemy models + Alembic migration (section 7.1, Sysmon-shaped `logs`): Vedang's tables untouched; migration `a7d41e9b3c52` adds `logs` + `alerts` on top of `c035b7fc1009` (ORM in `db/live_models.py`)
 - [x] `NormalizedEvent` schema (section 7.6): `schemas/event.py`
 - [x] Other Pydantic schemas: `LogOut`/`LogPage` and `AlertOut` are the `response_model` of `GET /logs` and `GET /alerts`; `IncidentOut`, `ActionOut`, `ApprovalRequest`/`ApprovalOut`, `StatsOut`, `SettingsOut`/`SettingsUpdate` are models only (no endpoints yet), `tests/test_schemas.py`
@@ -610,3 +610,4 @@ Larger local models · more knowledge sources (CVE, threat intel feeds) · advan
 | 2026-12-10 | 3 | Item A: response schemas. Logs/Alerts already typed; added Incident, Action, Approval, Stats, Settings models (action types are the Sysmon-era `block_ip`/`kill_process`/`isolate_host`), 11 schema tests, 114 backend tests pass |
 | 2026-12-10 | 3 | Item B: `POST /logs/ingest` (XML or JSON batches, all-or-nothing validation) on a shared `EventPipeline` that replay now uses too; 29 ingest tests, 143 backend tests pass |
 | 2026-12-10 | 3 | Item C: replay loop (`/replay/start`, `/stop`, `/status`) with attacks mixed into background slices, one loop at a time, plus `scripts/replay_logs.py`; 27 tests, 170 backend tests pass |
+| 2026-12-10 | 3 | Item D: ChromaDB healthcheck + named volume (pinned image, data survives a restart), Ollama behind the `local-llm` profile, LLM/Chroma variables in `.env.example`, start commands in `docs/DEMO.md`. Phase 3 checklist complete |
