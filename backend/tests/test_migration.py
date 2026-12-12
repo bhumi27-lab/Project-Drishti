@@ -1,4 +1,4 @@
-"""My migrations (a7d41e9b3c52 logs + alerts, d2b8f41c6e07 rule_hits + mitre_hints, f1c3a9e7b204 correlation_key) sit on top of Vedang's and change nothing of his."""
+"""My migrations (a7d41e9b3c52 logs + alerts, d2b8f41c6e07 rule_hits + mitre_hints, f1c3a9e7b204 correlation_key, b5e2c8d0a913 parsed GIN index) sit on top of Vedang's and change nothing of his."""
 
 from alembic import command
 from alembic.autogenerate import compare_metadata
@@ -14,12 +14,14 @@ VEDANG_REVISION = "c035b7fc1009"
 MINE = "a7d41e9b3c52"  # logs + alerts
 HINTS = "d2b8f41c6e07"  # alerts.rule_hits + alerts.mitre_hints
 CORRELATION = "f1c3a9e7b204"  # alerts.correlation_key + index
+PARSED_INDEX = "b5e2c8d0a913"  # GIN index on logs.parsed (ProcessGuid lookups)
 VEDANG_TABLES = {"sigma_rules", "scans", "scan_rules", "campaigns", "incidents"}
 
 
 def test_revision_chain(alembic_config) -> None:
     script = ScriptDirectory.from_config(alembic_config)
-    assert script.get_heads() == [CORRELATION]
+    assert script.get_heads() == [PARSED_INDEX]
+    assert script.get_revision(PARSED_INDEX).down_revision == CORRELATION
     assert script.get_revision(CORRELATION).down_revision == HINTS
     assert script.get_revision(HINTS).down_revision == MINE
     assert script.get_revision(MINE).down_revision == VEDANG_REVISION
@@ -56,6 +58,9 @@ def test_upgrade_creates_logs_and_alerts(db_engine) -> None:
         assert alerts[col]["type"].timezone is True
 
     assert [fk["referred_table"] for fk in insp.get_foreign_keys("logs")] == ["alerts"]
+    with db_engine.connect() as conn:
+        ddl = conn.execute(text("SELECT indexdef FROM pg_indexes WHERE indexname = 'ix_logs_parsed_path'")).scalar()
+    assert ddl is not None and "gin (parsed jsonb_path_ops)" in ddl
 
 
 def test_vedangs_tables_are_untouched(db_engine) -> None:

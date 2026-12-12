@@ -53,7 +53,11 @@ class Log(Base):
     """One normalized event (``NormalizedEvent``) as stored."""
 
     __tablename__ = "logs"
-    __table_args__ = (Index("ix_logs_host_timestamp", "host", "timestamp"),)
+    __table_args__ = (
+        Index("ix_logs_host_timestamp", "host", "timestamp"),
+        # ProcessGuid lookups for fetch_context(): parsed @> '{"ProcessGuid": "..."}'
+        Index("ix_logs_parsed_path", "parsed", postgresql_using="gin", postgresql_ops={"parsed": "jsonb_path_ops"}),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)

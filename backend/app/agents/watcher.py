@@ -2,7 +2,7 @@
 
 Tier 1: Sigma rules through Vedang's SigmaScanEngine (``WatcherLite`` below).
 Tier 2: Isolation Forest over per-host feature windows (Phase 4).
-Also serves Detective's context requests via fetch_context().
+Also serves Detective's context requests via fetch_context() (``services/context_service.py``).
 
 ``WatcherLite`` is the demo slice: it checks every replayed event as it arrives and
 turns a hit into an alert. It never looks at the ``scenario`` label of an event
@@ -13,7 +13,7 @@ import asyncio
 import logging
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -23,11 +23,14 @@ from sqlalchemy.orm import Session, sessionmaker
 from starlette.concurrency import run_in_threadpool
 
 from app.db.live_models import Alert, Log
+from app.db.session import SessionLocal
 from app.ingest.slicing import FALLBACK_PREDICATES, SigmaRules
 from app.orchestration.state import IncidentState
 from app.schemas.alert import AlertOut
+from app.schemas.context import ContextQuery
 from app.schemas.event import NormalizedEvent
 from app.schemas.log import LogOut
+from app.services import context_service
 from app.services.event_hub import EventHub
 
 log = logging.getLogger(__name__)
@@ -277,7 +280,75 @@ def watch(state: IncidentState) -> IncidentState:
     raise NotImplementedError
 
 
-def fetch_context(state: IncidentState) -> IncidentState:
-    """Return historical events for the IP/user/host in llm_verdict.context_query."""
-    # TODO: query PostgreSQL for past events.
-    raise NotImplementedError
+MAX_CONTEXT_REQUESTS = 2  # the Detective may ask for more context at most this often per incident
+
+
+def _audit(event: str, details: dict) -> dict:
+    return {"at": datetime.now(UTC).isoformat(), "actor": "watcher", "event": event, "details": details}
+
+
+def _merge_related(existing: list[dict], new: list[dict]) -> list[dict]:
+    """Add new events / chains, skipping ones already in the state (events by id, chains by ProcessGuid)."""
+    def ident(item: dict) -> tuple[str, str]:
+        return (item.get("kind", "event"), str(item.get("id") or item.get("process_guid")))
+
+    seen = {ident(i) for i in existing}
+    out = list(existing)
+    for item in new:
+        if ident(item) not in seen:
+            seen.add(ident(item))
+            out.append(item)
+    return out
+
+
+def resolve_context_query(raw: object, alert: dict) -> ContextQuery:
+    """Validate the Detective's ``context_query`` (never trusted as is) and fill gaps from the alert.
+
+    No host given (and not ``all_hosts``): the alert's host. No ``around``: the alert's last_seen.
+    """
+    if not isinstance(raw, dict):
+        raise ValueError(f"context_query must be an object, got {type(raw).__name__}")
+    data = dict(raw)
+    if not data.get("host") and not data.get("all_hosts") and alert.get("host"):
+        data["host"] = alert["host"]
+    if data.get("around") is None and alert.get("last_seen"):
+        data["around"] = alert["last_seen"]
+    return ContextQuery.model_validate(data)
+
+
+def fetch_context(
+    state: IncidentState, session_factory: "sessionmaker[Session] | None" = None
+) -> IncidentState:
+    """Graph node: answer ``llm_verdict.context_query`` with past events and parent chains.
+
+    Adds them to ``related_events`` (no duplicates), counts the request in
+    ``context_requests`` and writes an audit entry, also when the query is refused.
+    """
+    used = state.get("context_requests", 0)
+    raw = (state.get("llm_verdict") or {}).get("context_query")
+    audit = list(state.get("audit", []))
+    if used >= MAX_CONTEXT_REQUESTS:
+        audit.append(_audit("context_refused", {"reason": "limit reached", "limit": MAX_CONTEXT_REQUESTS, "query": raw}))
+        return {**state, "audit": audit}
+    try:
+        query = resolve_context_query(raw, state.get("alert") or {})
+    except ValueError as exc:  # pydantic.ValidationError is a ValueError
+        audit.append(_audit("context_invalid", {"query": raw, "error": str(exc)[:500]}))
+        return {**state, "audit": audit, "context_requests": used + 1}  # still counts, so the loop ends
+
+    with (session_factory or SessionLocal)() as db:
+        result = context_service.fetch_context(db, query)
+    found = [e.model_dump(mode="json") for e in result.events] + [c.model_dump(mode="json") for c in result.chains]
+    audit.append(_audit("context_fetched", {
+        "query": query.model_dump(mode="json", exclude_defaults=True),
+        "total": result.total,
+        "returned": len(result.events),
+        "chains": [len(c.links) for c in result.chains],
+        "summary": result.summary,
+    }))
+    return {
+        **state,
+        "related_events": _merge_related(list(state.get("related_events", [])), found),
+        "context_requests": used + 1,
+        "audit": audit,
+    }
