@@ -1,0 +1,129 @@
+{
+  "features": [
+    "events",
+    "eid_1",
+    "eid_3",
+    "eid_7",
+    "eid_8",
+    "eid_10",
+    "eid_11",
+    "eid_12",
+    "eid_13",
+    "eid_22",
+    "eid_23",
+    "eid_other",
+    "dst_ips",
+    "new_image_share",
+    "rare_pair_share",
+    "max_cmd_len",
+    "max_cmd_entropy",
+    "burst_5s"
+  ],
+  "window_seconds": 60.0,
+  "windows": 1620,
+  "slices": 7,
+  "seed": 42,
+  "sklearn": "1.9.1",
+  "trained_on": [
+    "background/T1003.001_win-dc-807.xml",
+    "background/T1033_win-dc-875.xml",
+    "background/T1053.005_win-dc-893.xml",
+    "background/T1055_win-dc-982.xml",
+    "background/T1055_win-host-5.xml",
+    "background/T1059_win-dc-228.xml",
+    "background/T1059_win-dc-725.xml"
+  ],
+  "report": {
+    "background_in_sample": {
+      "max": 0.6134,
+      "p95": 0.5558,
+      "median": 0.4696
+    },
+    "background_held_out": {
+      "max": 0.6461,
+      "p95": 0.6007,
+      "median": 0.5252
+    },
+    "background_held_out_per_slice": {
+      "background/T1003.001_win-dc-807.xml": {
+        "max": 0.6108,
+        "p95": 0.5315,
+        "median": 0.4764
+      },
+      "background/T1033_win-dc-875.xml": {
+        "max": 0.6461,
+        "p95": 0.6084,
+        "median": 0.5149
+      },
+      "background/T1053.005_win-dc-893.xml": {
+        "max": 0.6075,
+        "p95": 0.5205,
+        "median": 0.469
+      },
+      "background/T1055_win-dc-982.xml": {
+        "max": 0.6336,
+        "p95": 0.6313,
+        "median": 0.5557
+      },
+      "background/T1055_win-host-5.xml": {
+        "max": 0.6232,
+        "p95": 0.5814,
+        "median": 0.5469
+      },
+      "background/T1059_win-dc-228.xml": {
+        "max": 0.6184,
+        "p95": 0.5634,
+        "median": 0.5271
+      },
+      "background/T1059_win-dc-725.xml": {
+        "max": 0.6126,
+        "p95": 0.5737,
+        "median": 0.5332
+      }
+    },
+    "attacks": {
+      "T1003.001": {
+        "max": 0.6287,
+        "p95": 0.5991,
+        "median": 0.5809,
+        "at_detections_max": 0.5986,
+        "detections": 7
+      },
+      "T1021.002": {
+        "max": 0.6618,
+        "p95": 0.6564,
+        "median": 0.6408,
+        "at_detections_max": 0.6306,
+        "detections": 2
+      },
+      "T1033": {
+        "max": 0.6093,
+        "p95": 0.5988,
+        "median": 0.581,
+        "at_detections_max": 0.6033,
+        "detections": 3
+      },
+      "T1053.005": {
+        "max": 0.6662,
+        "p95": 0.6059,
+        "median": 0.5821,
+        "at_detections_max": 0.6662,
+        "detections": 6
+      },
+      "T1055": {
+        "max": 0.691,
+        "p95": 0.6859,
+        "median": 0.6239,
+        "at_detections_max": 0.6554,
+        "detections": 4
+      },
+      "T1059": {
+        "max": 0.6336,
+        "p95": 0.624,
+        "median": 0.6177,
+        "at_detections_max": 0.6254,
+        "detections": 13
+      }
+    }
+  }
+}

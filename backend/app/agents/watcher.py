@@ -1,7 +1,7 @@
 """Watcher (SEE): ingests logs, filters noise, detects anomalies, fetches history.
 
 Tier 1: Sigma rules through Vedang's SigmaScanEngine (``WatcherLite`` below).
-Tier 2: Isolation Forest over per-host feature windows (Phase 4).
+Tier 2: Isolation Forest over per-host time windows (``agents/anomaly.py``); its score goes on the alert.
 Also serves Detective's context requests via fetch_context() (``services/context_service.py``).
 
 ``WatcherLite`` is the demo slice: it checks every replayed event as it arrives and
@@ -11,6 +11,7 @@ turns a hit into an alert. It never looks at the ``scenario`` label of an event
 
 import asyncio
 import logging
+from collections import deque
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -22,6 +23,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.concurrency import run_in_threadpool
 
+from app.agents.anomaly import AnomalyModel, WindowEvent, event_time, window_at
 from app.db.live_models import Alert, Log
 from app.db.session import SessionLocal
 from app.ingest.slicing import FALLBACK_PREDICATES, SigmaRules
@@ -36,6 +38,7 @@ from app.services.event_hub import EventHub
 log = logging.getLogger(__name__)
 
 CORRELATION_WINDOW_SECONDS = 60.0  # hits on one host for one technique within this gap join the same alert
+RECENT_EVENTS_PER_HOST = 2000  # Tier-2 window buffer (a 60 s window on a busy DC is a few hundred)
 MAX_ALERT_SPAN_SECONDS = 600.0  # an alert covers at most this long; after that a new one opens
 MAX_EVENT_IDS = 500  # an alert lists at most this many log ids
 
@@ -136,6 +139,7 @@ class WatcherLite:
         fallback_techniques: Iterable[str] = (),
         window_seconds: float = CORRELATION_WINDOW_SECONDS,
         max_span_seconds: float = MAX_ALERT_SPAN_SECONDS,
+        anomaly: AnomalyModel | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._hub = hub
@@ -144,6 +148,8 @@ class WatcherLite:
         self._window = timedelta(seconds=window_seconds)
         self._max_span = timedelta(seconds=max_span_seconds)
         self._lock = asyncio.Lock()  # two overlapping replays must not both open the same alert
+        self._anomaly = anomaly  # Tier 2; None = no model file, alerts keep anomaly_score null
+        self._recent: dict[str, deque[WindowEvent]] = {}  # per host, the last events, for Tier-2 windows
 
     @property
     def match_errors(self) -> int:
@@ -196,15 +202,25 @@ class WatcherLite:
         Detections are grouped by correlation key first: two rules for the same technique
         firing on one event add one event to one alert, with both rules in its rule_hits.
         """
+        if self._anomaly is not None:
+            self._recent.setdefault(event.host, deque(maxlen=RECENT_EVENTS_PER_HOST)).append(WindowEvent.of(event))
         groups: dict[str, list[Detection]] = {}
         for d in self.detect(event):
             groups.setdefault(correlation_key(d), []).append(d)
         if not groups:
             return
+        score = self.anomaly_score(event)
         async with self._lock:  # in-process: two overlapping streams must not both open the same alert
             for key, detections in groups.items():
-                alert = await run_in_threadpool(self._record, event, key, detections)
+                alert = await run_in_threadpool(self._record, event, key, detections, score)
                 self._hub.publish("alert", alert)
+
+    def anomaly_score(self, event: NormalizedEvent) -> float | None:
+        """Tier 2: Isolation Forest score (0-1) of the host's window ending at this event, if a model is loaded."""
+        if self._anomaly is None:
+            return None
+        window = window_at(self._recent.get(event.host, ()), event_time(event), self._anomaly.window_seconds)
+        return round(self._anomaly.score_window(window), 4)
 
     def _find_open(self, db: Session, host: str, key: str, at: datetime) -> Alert | None:
         """The alert this hit belongs to: same host and key, not closed, a hit within the window, span cap kept."""
@@ -225,8 +241,13 @@ class WatcherLite:
         span = max(candidate.last_seen, at) - min(candidate.first_seen, at)
         return candidate if span <= self._max_span else None
 
-    def _record(self, event: NormalizedEvent, key: str, detections: list[Detection]) -> AlertOut:
-        """Open a new alert for (host, key), or add this event to the open one."""
+    def _record(
+        self, event: NormalizedEvent, key: str, detections: list[Detection], anomaly_score: float | None = None
+    ) -> AlertOut:
+        """Open a new alert for (host, key), or add this event to the open one.
+
+        ``anomaly_score`` is this event's Tier-2 window score; the alert keeps the highest one.
+        """
         lead = max(detections, key=lambda d: _RANK[d.severity])  # the strongest rule names the alert
         with self._session_factory() as db:
             alert = self._find_open(db, event.host, key, event.timestamp)
@@ -240,7 +261,7 @@ class WatcherLite:
                     technique_name=lead.technique_name,
                     severity=lead.severity,
                     detection=lead.detection,
-                    anomaly_score=None,  # Tier 2 (Isolation Forest) comes later
+                    anomaly_score=anomaly_score,
                     status="new",
                     first_seen=event.timestamp,
                     last_seen=event.timestamp,
@@ -255,6 +276,8 @@ class WatcherLite:
                 alert.first_seen = min(alert.first_seen, event.timestamp)
                 alert.last_seen = max(alert.last_seen, event.timestamp)
                 alert.hit_count += 1
+                if anomaly_score is not None:
+                    alert.anomaly_score = max(alert.anomaly_score or 0.0, anomaly_score)
                 if len(alert.event_ids) < MAX_EVENT_IDS:
                     alert.event_ids = [*alert.event_ids, str(event.id)]  # new list: JSONB change tracking
                 if _RANK[lead.severity] > _RANK.get(alert.severity, 0):  # a stronger rule now names the alert

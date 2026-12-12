@@ -9,6 +9,8 @@ Watcher-lite checks it.
 import logging
 from collections.abc import Awaitable, Callable, Iterable
 from functools import lru_cache
+from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy import select
@@ -22,10 +24,14 @@ from app.schemas.log import LogOut
 from app.services.event_hub import EventHub, get_hub
 from app.services.log_service import save_event
 
+if TYPE_CHECKING:
+    from app.agents.anomaly import AnomalyModel
+
 log = logging.getLogger(__name__)
 
 REPLAY_DIR = PROJECT_ROOT / "data" / "replay"
 SIGMA_RULES_DIR = PROJECT_ROOT / "backend" / "app" / "scan_service" / "Rules"
+ANOMALY_MODEL_PATH = PROJECT_ROOT / "data" / "models" / "watcher_iforest.joblib"  # scripts/train_iforest.py
 
 EventHandler = Callable[[NormalizedEvent, LogOut], Awaitable[None]]
 
@@ -65,6 +71,20 @@ class EventPipeline:
         return out
 
 
+def load_anomaly_model(path: Path = ANOMALY_MODEL_PATH) -> "AnomalyModel | None":
+    """The Tier-2 Isolation Forest, or None (alerts then keep anomaly_score null) if it is missing or stale."""
+    from app.agents.anomaly import AnomalyModel
+
+    if not path.exists():
+        log.warning("no anomaly model at %s; run scripts/train_iforest.py", path)
+        return None
+    try:
+        return AnomalyModel.load(path)
+    except Exception:
+        log.exception("anomaly model %s cannot load; Tier 2 is off", path)
+        return None
+
+
 @lru_cache
 def get_event_pipeline() -> EventPipeline:
     """The app's pipeline, wired to the Watcher. One instance, so replay and ingest share its alert merging."""
@@ -76,5 +96,7 @@ def get_event_pipeline() -> EventPipeline:
     rules = load_sigma_rules(SIGMA_RULES_DIR)
     if rules.failed:
         log.warning("%d Sigma rule(s) cannot load and are skipped: %s", len(rules.failed), ", ".join(rules.failed))
-    watcher = WatcherLite(SessionLocal, hub, rules, fallback_techniques_from_manifest(REPLAY_DIR))
+    watcher = WatcherLite(
+        SessionLocal, hub, rules, fallback_techniques_from_manifest(REPLAY_DIR), anomaly=load_anomaly_model()
+    )
     return EventPipeline(SessionLocal, hub, on_event=watcher.handle)
