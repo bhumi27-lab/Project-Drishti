@@ -25,7 +25,7 @@ export function fromApiAlert(a: ApiAlert): Alert {
     created_at: a.created_at,
     log_ids: a.event_ids,
     anomaly_score: a.anomaly_score,
-    rule_hits: [a.rule_title],
+    rule_hits: a.rule_hits.length ? a.rule_hits.map((h) => h.title) : [a.rule_title],
     severity: a.severity,
     status: a.status,
     src_ip: a.host,

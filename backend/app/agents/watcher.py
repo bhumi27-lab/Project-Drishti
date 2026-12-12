@@ -67,10 +67,41 @@ class Detection:
     key: str  # what repeated hits are merged on: the rule file, or "fallback:<technique>"
     rule_title: str
     rule_file: str | None
-    technique_id: str | None
+    technique_id: str | None  # the one technique the alert is filed under
     technique_name: str | None
     severity: Severity
     detection: Literal["sigma", "fallback"]
+    rule_id: str | None = None  # Sigma rule UUID
+    techniques: tuple[str, ...] = ()  # every ATT&CK technique the rule's tags name
+    tactics: tuple[str, ...] = ()
+
+    def rule_hit(self) -> dict:
+        """This detection as an ``alerts.rule_hits`` entry (one hit so far)."""
+        return {
+            "rule_id": self.rule_id,
+            "rule_file": self.rule_file,
+            "title": self.rule_title,
+            "level": self.severity,
+            "detection": self.detection,
+            "techniques": list(self.techniques),
+            "tactics": list(self.tactics),
+            "hits": 1,
+        }
+
+
+def merge_rule_hit(rule_hits: list[dict], d: Detection) -> list[dict]:
+    """``rule_hits`` with one more hit by ``d``: its entry counts up, or a new entry is added. Returns a new list."""
+    def same(h: dict) -> bool:
+        return h["rule_file"] == d.rule_file if d.rule_file else h["rule_file"] is None and h["techniques"] == list(d.techniques)
+
+    if any(same(h) for h in rule_hits):
+        return [{**h, "hits": h["hits"] + 1} if same(h) else h for h in rule_hits]
+    return [*rule_hits, d.rule_hit()]
+
+
+def mitre_hints_of(rule_hits: list[dict]) -> list[str]:
+    """The technique ids named by these rules, first-seen order, no duplicates."""
+    return list(dict.fromkeys(t for h in rule_hits for t in h["techniques"]))
 
 
 def primary_technique(rule_file: str, techniques: Sequence[str]) -> str | None:
@@ -123,6 +154,9 @@ class WatcherLite:
                     technique_name=TECHNIQUE_NAMES.get(technique) if technique else None,
                     severity=_LEVELS.get(hit.level, "low"),
                     detection="sigma",
+                    rule_id=hit.rule_id if hit.rule_id != "N/A" else None,
+                    techniques=hit.techniques,
+                    tactics=hit.tactics,
                 )
             )
         for technique in self._fallback:
@@ -137,6 +171,7 @@ class WatcherLite:
                         technique_name=TECHNIQUE_NAMES.get(technique),
                         severity=severity,
                         detection="fallback",
+                        techniques=(technique,),
                     )
                 )
         return found
@@ -174,11 +209,15 @@ class WatcherLite:
                     event_ids=[str(event.id)],
                     hit_count=1,
                     scenario=event.scenario,
+                    rule_hits=[d.rule_hit()],
+                    mitre_hints=list(d.techniques),
                 )
                 db.add(alert)
             else:
                 alert.last_seen = event.timestamp
                 alert.hit_count += 1
+                alert.rule_hits = merge_rule_hit(alert.rule_hits, d)  # new list: JSONB change tracking
+                alert.mitre_hints = mitre_hints_of(alert.rule_hits)
                 if len(alert.event_ids) < MAX_EVENT_IDS:
                     alert.event_ids = [*alert.event_ids, str(event.id)]  # new list: JSONB change tracking
             db.flush()  # the alert id exists now

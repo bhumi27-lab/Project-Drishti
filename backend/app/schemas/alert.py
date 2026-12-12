@@ -11,6 +11,19 @@ Severity = Literal["low", "medium", "high", "critical"]
 AlertStatus = Literal["new", "investigating", "closed"]
 
 
+class RuleHitOut(BaseModel):
+    """One rule that fed an alert."""
+
+    rule_id: str | None  # Sigma rule UUID; None for a fallback check
+    rule_file: str | None  # e.g. "t1003_lsass_comsvcs.yml"; None for a fallback check
+    title: str
+    level: str  # the rule's level: low / medium / high / critical
+    detection: Literal["sigma", "fallback"]
+    techniques: list[str]  # ATT&CK technique ids from the rule's tags, in the rule's order
+    tactics: list[str]
+    hits: int  # events this rule matched for the alert
+
+
 class AlertOut(BaseModel):
     id: UUID
     created_at: AwareDatetime
@@ -28,6 +41,8 @@ class AlertOut(BaseModel):
     event_ids: list[UUID]  # the logs behind this alert
     hit_count: int
     scenario: str | None
+    rule_hits: list[RuleHitOut]  # every rule that fed this alert
+    mitre_hints: list[str]  # technique ids those rules point at (a hint for the Detective, not a verdict)
 
     @classmethod
     def from_record(cls, rec: Alert) -> "AlertOut":
@@ -48,4 +63,33 @@ class AlertOut(BaseModel):
             event_ids=[UUID(i) for i in rec.event_ids],
             hit_count=rec.hit_count,
             scenario=rec.scenario,
+            rule_hits=[RuleHitOut.model_validate(h) for h in rec.rule_hits],
+            mitre_hints=list(rec.mitre_hints),
+        )
+
+
+class SigmaHint(BaseModel):
+    """What Watcher Tier 1 saw, handed to the Detective (IncidentState.sigma_hint).
+
+    A hint to confirm or reject against the evidence and MITRE retrieval, never a verdict.
+    """
+
+    alert_id: UUID
+    host: str
+    severity: Severity
+    techniques: list[str]  # = the alert's mitre_hints
+    rules: list[RuleHitOut]
+    detection: Literal["sigma", "fallback", "mixed"]  # "fallback" = only stand-in checks fired
+    verified: Literal[False] = False
+
+    @classmethod
+    def from_alert(cls, alert: AlertOut) -> "SigmaHint":
+        kinds = {r.detection for r in alert.rule_hits} or {alert.detection}
+        return cls(
+            alert_id=alert.id,
+            host=alert.host,
+            severity=alert.severity,
+            techniques=alert.mitre_hints,
+            rules=alert.rule_hits,
+            detection=kinds.pop() if len(kinds) == 1 else "mixed",
         )

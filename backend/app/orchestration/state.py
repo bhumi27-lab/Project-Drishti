@@ -6,6 +6,7 @@ from typing import Literal, TypedDict
 class IncidentState(TypedDict):
     incident_id: str
     alert: dict
+    sigma_hint: dict  # Tier-1 hit: rules (id, title, level, MITRE tags) and technique ids; a hint, not a verdict (schemas.alert.SigmaHint)
     related_events: list[dict]
     mitre_matches: list[dict]
     llm_verdict: dict

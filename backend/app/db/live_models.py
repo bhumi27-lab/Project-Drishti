@@ -8,7 +8,7 @@ always part of ``Base.metadata`` (Alembic autogenerate sees them).
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, Text, Uuid, func
+from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, Text, Uuid, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -37,6 +37,10 @@ class Alert(Base):
     event_ids: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)  # ids of the logs behind it
     hit_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     scenario: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # What fed the alert (one entry per rule: id, file, title, level, detection, techniques, tactics, hits)
+    # and the ATT&CK technique ids those rules point at. Passed to the Detective as an unverified hint.
+    rule_hits: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
+    mitre_hints: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
 
 
 class Log(Base):

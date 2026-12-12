@@ -86,6 +86,19 @@ export interface ApiAlert {
   event_ids: string[]
   hit_count: number
   scenario: string | null
+  rule_hits: ApiRuleHit[] // every rule that fed the alert
+  mitre_hints: string[] // technique ids those rules point at
+}
+
+export interface ApiRuleHit {
+  rule_id: string | null
+  rule_file: string | null
+  title: string
+  level: string
+  detection: 'sigma' | 'fallback'
+  techniques: string[]
+  tactics: string[]
+  hits: number
 }
 
 export interface ReplayScenario {
