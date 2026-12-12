@@ -73,6 +73,7 @@ export interface ApiAlert {
   id: string
   created_at: string
   host: string
+  correlation_key: string // hits merge on (host, this): parent technique or "rule:<file>"
   rule_title: string
   rule_file: string | null
   technique_id: string | null

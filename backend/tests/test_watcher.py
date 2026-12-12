@@ -102,13 +102,13 @@ def test_repeated_hits_become_one_alert_and_flag_their_logs(client, replay_servi
     assert client.get("/api/v1/logs", params={"limit": 1000}).json()["total"] == 250  # the rest stay unflagged
 
 
-def test_sigma_attack_raises_one_alert_per_rule(client, replay_service) -> None:
+def test_two_rules_for_one_technique_raise_one_alert(client, replay_service) -> None:
     run_and_wait(client, replay_service, "T1003.001")
-    by_rule = {a["rule_file"]: a for a in client.get("/api/v1/alerts").json()}
-    assert set(by_rule) == {"t1003_lsass_comsvcs.yml", "t1003_lsass_memdump.yml"}
-    assert by_rule["t1003_lsass_comsvcs.yml"]["severity"] == "high" and by_rule["t1003_lsass_comsvcs.yml"]["hit_count"] == 2
-    assert by_rule["t1003_lsass_memdump.yml"]["severity"] == "medium"
-    assert all(a["detection"] == "sigma" and a["technique_id"] == "T1003.001" for a in by_rule.values())
+    (a,) = client.get("/api/v1/alerts").json()
+    assert (a["correlation_key"], a["technique_id"], a["detection"]) == ("T1003", "T1003.001", "sigma")
+    assert a["severity"] == "high" and a["rule_file"] == "t1003_lsass_comsvcs.yml"  # the strongest rule names it
+    assert {h["rule_file"]: h["hits"] for h in a["rule_hits"]} == {"t1003_lsass_memdump.yml": 6, "t1003_lsass_comsvcs.yml": 2}
+    assert a["hit_count"] == len(a["event_ids"]) == 7  # 8 rule hits on 7 events
 
 
 def test_alert_events_arrive_on_the_websocket(client, replay_service) -> None:
@@ -140,10 +140,7 @@ def test_a_late_hit_opens_a_new_alert(client, watcher) -> None:
 
     asyncio.run(feed())
     alerts = sorted(client.get("/api/v1/alerts", params={"technique": "T1033"}).json(), key=lambda a: a["first_seen"])
-    by_rule: dict[str, list[int]] = {}
-    for a in alerts:  # one alert per rule (the Sigma whoami rule; the T1033 fallback is off now)
-        by_rule.setdefault(a["rule_title"], []).append(a["hit_count"])
-    assert by_rule == {"Whoami Utility Execution": [2, 1]}, by_rule
+    assert [(a["rule_title"], a["hit_count"]) for a in alerts] == [("Whoami Utility Execution", 2), ("Whoami Utility Execution", 1)]
 
 
 def test_alerts_filters(client, replay_service) -> None:
@@ -151,13 +148,13 @@ def test_alerts_filters(client, replay_service) -> None:
     run_and_wait(client, replay_service, "T1059")
     run_and_wait(client, replay_service, "T1021.002")
     get = lambda **p: client.get("/api/v1/alerts", params=p).json()  # noqa: E731
-    assert len(get()) == 4
+    assert len(get()) == 3  # T1003 (both LSASS rules), T1059, T1021
     assert {a["severity"] for a in get(severity=["high"])} == {"high"} and len(get(severity=["high"])) == 2
-    assert len(get(severity=["low", "medium"])) == 2
-    assert len(get(detection="sigma")) == 2 and len(get(detection="fallback")) == 2
+    assert len(get(severity=["low", "medium"])) == 1
+    assert len(get(detection="sigma")) == 1 and len(get(detection="fallback")) == 2
     assert [a["technique_id"] for a in get(technique="T1021.002")] == ["T1021.002"]
     assert len(get(host="WIN-DC-974")) == 1  # part of the name, any case
-    assert get(status="closed") == [] and len(get(status="new")) == 4
+    assert get(status="closed") == [] and len(get(status="new")) == 3
     assert len(get(limit=2)) == 2
     seen = [a["last_seen"] for a in get()]
     assert seen == sorted(seen, reverse=True)  # newest first

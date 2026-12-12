@@ -16,10 +16,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal
-from uuid import UUID
 
 import yaml
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.concurrency import run_in_threadpool
 
@@ -33,7 +32,8 @@ from app.services.event_hub import EventHub
 
 log = logging.getLogger(__name__)
 
-CORRELATION_WINDOW_SECONDS = 60.0  # hits on one host for one rule inside this window become one alert
+CORRELATION_WINDOW_SECONDS = 60.0  # hits on one host for one technique within this gap join the same alert
+MAX_ALERT_SPAN_SECONDS = 600.0  # an alert covers at most this long; after that a new one opens
 MAX_EVENT_IDS = 500  # an alert lists at most this many log ids
 
 Severity = Literal["low", "medium", "high", "critical"]
@@ -60,6 +60,7 @@ FALLBACK_INFO: dict[str, tuple[str, Severity]] = {
 }
 
 _LEVELS: dict[str, Severity] = {"low": "low", "medium": "medium", "high": "high", "critical": "critical"}
+_RANK: dict[str, int] = {"low": 1, "medium": 2, "high": 3, "critical": 4}
 
 
 @dataclass(frozen=True)
@@ -99,6 +100,13 @@ def merge_rule_hit(rule_hits: list[dict], d: Detection) -> list[dict]:
     return [*rule_hits, d.rule_hit()]
 
 
+def correlation_key(d: Detection) -> str:
+    """What hits are merged on (with the host): the ATT&CK technique without sub-technique, else the rule itself."""
+    if d.technique_id:
+        return d.technique_id.split(".")[0].upper()  # T1003.001 and T1003 correlate; T1059 fallback meets T1059.001 Sigma
+    return f"rule:{d.rule_file or d.key}"
+
+
 def mitre_hints_of(rule_hits: list[dict]) -> list[str]:
     """The technique ids named by these rules, first-seen order, no duplicates."""
     return list(dict.fromkeys(t for h in rule_hits for t in h["techniques"]))
@@ -124,13 +132,14 @@ class WatcherLite:
         rules: SigmaRules,
         fallback_techniques: Iterable[str] = (),
         window_seconds: float = CORRELATION_WINDOW_SECONDS,
+        max_span_seconds: float = MAX_ALERT_SPAN_SECONDS,
     ) -> None:
         self._session_factory = session_factory
         self._hub = hub
         self._rules = rules
         self._fallback = [t for t in fallback_techniques if t in FALLBACK_PREDICATES and t in FALLBACK_INFO]
         self._window = timedelta(seconds=window_seconds)
-        self._open: dict[tuple[str, str], tuple[UUID, datetime]] = {}  # (host, key) -> alert id, last hit time
+        self._max_span = timedelta(seconds=max_span_seconds)
         self._lock = asyncio.Lock()  # two overlapping replays must not both open the same alert
 
     @property
@@ -179,29 +188,55 @@ class WatcherLite:
     # --- alerts ------------------------------------------------------------------
 
     async def handle(self, event: NormalizedEvent, _out: LogOut | None = None) -> None:
-        """Called by the replayer after each event is saved and announced."""
-        detections = self.detect(event)
-        if not detections:
+        """Called by the pipeline after each event is saved and announced.
+
+        Detections are grouped by correlation key first: two rules for the same technique
+        firing on one event add one event to one alert, with both rules in its rule_hits.
+        """
+        groups: dict[str, list[Detection]] = {}
+        for d in self.detect(event):
+            groups.setdefault(correlation_key(d), []).append(d)
+        if not groups:
             return
-        async with self._lock:
-            for d in detections:
-                alert = await run_in_threadpool(self._record, event, d)
+        async with self._lock:  # in-process: two overlapping streams must not both open the same alert
+            for key, detections in groups.items():
+                alert = await run_in_threadpool(self._record, event, key, detections)
                 self._hub.publish("alert", alert)
 
-    def _record(self, event: NormalizedEvent, d: Detection) -> AlertOut:
-        """Open a new alert, or add this hit to the one already open for (host, rule)."""
+    def _find_open(self, db: Session, host: str, key: str, at: datetime) -> Alert | None:
+        """The alert this hit belongs to: same host and key, not closed, a hit within the window, span cap kept."""
+        candidate = db.scalars(
+            select(Alert)
+            .where(
+                Alert.host == host,
+                Alert.correlation_key == key,
+                Alert.status != "closed",
+                Alert.last_seen >= at - self._window,
+                Alert.first_seen <= at + self._window,  # events can arrive out of order (ingest keeps their own time)
+            )
+            .order_by(Alert.last_seen.desc())
+            .limit(1)
+        ).first()
+        if candidate is None:
+            return None
+        span = max(candidate.last_seen, at) - min(candidate.first_seen, at)
+        return candidate if span <= self._max_span else None
+
+    def _record(self, event: NormalizedEvent, key: str, detections: list[Detection]) -> AlertOut:
+        """Open a new alert for (host, key), or add this event to the open one."""
+        lead = max(detections, key=lambda d: _RANK[d.severity])  # the strongest rule names the alert
         with self._session_factory() as db:
-            cached = self._open.get((event.host, d.key))
-            alert = db.get(Alert, cached[0]) if cached and event.timestamp - cached[1] <= self._window else None
+            alert = self._find_open(db, event.host, key, event.timestamp)
             if alert is None:
                 alert = Alert(
                     host=event.host,
-                    rule_title=d.rule_title,
-                    rule_file=d.rule_file,
-                    technique_id=d.technique_id,
-                    technique_name=d.technique_name,
-                    severity=d.severity,
-                    detection=d.detection,
+                    correlation_key=key,
+                    rule_title=lead.rule_title,
+                    rule_file=lead.rule_file,
+                    technique_id=lead.technique_id,
+                    technique_name=lead.technique_name,
+                    severity=lead.severity,
+                    detection=lead.detection,
                     anomaly_score=None,  # Tier 2 (Isolation Forest) comes later
                     status="new",
                     first_seen=event.timestamp,
@@ -209,22 +244,30 @@ class WatcherLite:
                     event_ids=[str(event.id)],
                     hit_count=1,
                     scenario=event.scenario,
-                    rule_hits=[d.rule_hit()],
-                    mitre_hints=list(d.techniques),
+                    rule_hits=[],
+                    mitre_hints=[],
                 )
                 db.add(alert)
             else:
-                alert.last_seen = event.timestamp
+                alert.first_seen = min(alert.first_seen, event.timestamp)
+                alert.last_seen = max(alert.last_seen, event.timestamp)
                 alert.hit_count += 1
-                alert.rule_hits = merge_rule_hit(alert.rule_hits, d)  # new list: JSONB change tracking
-                alert.mitre_hints = mitre_hints_of(alert.rule_hits)
                 if len(alert.event_ids) < MAX_EVENT_IDS:
                     alert.event_ids = [*alert.event_ids, str(event.id)]  # new list: JSONB change tracking
+                if _RANK[lead.severity] > _RANK.get(alert.severity, 0):  # a stronger rule now names the alert
+                    alert.severity = lead.severity
+                    alert.rule_title, alert.rule_file = lead.rule_title, lead.rule_file
+                    alert.technique_id, alert.technique_name = lead.technique_id, lead.technique_name
+            rule_hits = list(alert.rule_hits)
+            for d in detections:
+                rule_hits = merge_rule_hit(rule_hits, d)
+            alert.rule_hits = rule_hits
+            alert.mitre_hints = mitre_hints_of(rule_hits)
+            alert.detection = "sigma" if any(h["detection"] == "sigma" for h in rule_hits) else "fallback"
             db.flush()  # the alert id exists now
             db.execute(update(Log).where(Log.id == event.id, Log.alert_id.is_(None)).values(alert_id=alert.id))
             db.commit()
             db.refresh(alert)
-            self._open[(event.host, d.key)] = (alert.id, event.timestamp)
             return AlertOut.from_record(alert)
 
 

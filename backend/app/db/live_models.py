@@ -16,10 +16,13 @@ from app.db.base import Base
 
 
 class Alert(Base):
-    """One Sigma (or fallback) detection on a host. Repeated hits are merged into one row."""
+    """Detections on one host for one ATT&CK technique, close together in time, merged into one row."""
 
     __tablename__ = "alerts"
-    __table_args__ = (CheckConstraint("detection IN ('sigma', 'fallback')", name="ck_alerts_detection"),)
+    __table_args__ = (
+        CheckConstraint("detection IN ('sigma', 'fallback')", name="ck_alerts_detection"),
+        Index("ix_alerts_host_correlation_last_seen", "host", "correlation_key", "last_seen"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
@@ -41,6 +44,9 @@ class Alert(Base):
     # and the ATT&CK technique ids those rules point at. Passed to the Detective as an unverified hint.
     rule_hits: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
     mitre_hints: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
+    # What hits are merged on, with the host: the ATT&CK technique without sub-technique ("T1003"),
+    # or "rule:<file>" for a rule with no technique tag.
+    correlation_key: Mapped[str] = mapped_column(String(255), nullable=False)
 
 
 class Log(Base):

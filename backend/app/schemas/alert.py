@@ -28,6 +28,7 @@ class AlertOut(BaseModel):
     id: UUID
     created_at: AwareDatetime
     host: str
+    correlation_key: str  # hits merge on (host, this): the parent ATT&CK technique, or "rule:<file>"
     rule_title: str
     rule_file: str | None
     technique_id: str | None
@@ -50,6 +51,7 @@ class AlertOut(BaseModel):
             id=rec.id,
             created_at=rec.created_at,
             host=rec.host,
+            correlation_key=rec.correlation_key,
             rule_title=rec.rule_title,
             rule_file=rec.rule_file,
             technique_id=rec.technique_id,

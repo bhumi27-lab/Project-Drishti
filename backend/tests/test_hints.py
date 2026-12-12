@@ -74,12 +74,13 @@ def test_alerts_carry_their_rule_hits_and_mitre_hints(client, replay_service) ->
     run_and_wait(client, replay_service, "T1059")
     alerts = {a["rule_title"]: a for a in client.get("/api/v1/alerts").json()}
 
-    comsvcs = alerts["Lsass Memory Dump via Comsvcs DLL"]
-    (hit,) = comsvcs["rule_hits"]
+    lsass = alerts["Lsass Memory Dump via Comsvcs DLL"]  # both LSASS rules feed one T1003 alert
+    memdump, hit = lsass["rule_hits"]  # first-seen order: memdump fired first
     assert hit["rule_file"] == "t1003_lsass_comsvcs.yml" and hit["level"] == "high" and hit["detection"] == "sigma"
     assert UUID(hit["rule_id"]) and hit["techniques"] == ["T1003.001"] and "credential-access" in hit["tactics"]
-    assert hit["hits"] == comsvcs["hit_count"] == 2
-    assert comsvcs["mitre_hints"] == ["T1003.001"]
+    assert hit["hits"] == 2 and memdump["rule_file"] == "t1003_lsass_memdump.yml" and memdump["hits"] == 6
+    assert lsass["hit_count"] == 7  # events, not rule hits: one event fired both rules
+    assert lsass["mitre_hints"] == ["T1003.001"]
 
     fallback = alerts["Encoded PowerShell command line"]
     (fb,) = fallback["rule_hits"]
@@ -102,7 +103,7 @@ def alert_with(*kinds: str) -> AlertOut:
     now = datetime.now(UTC)
     rules = [RuleHitOut(rule_id=None, rule_file=None, title=f"r{i}", level="low", detection=k, techniques=[f"T100{i}"], tactics=[], hits=1)  # type: ignore[arg-type]
              for i, k in enumerate(kinds)]
-    return AlertOut(id=uuid4(), created_at=now, host="h", rule_title="r0", rule_file=None, technique_id="T1000", technique_name=None,
+    return AlertOut(id=uuid4(), created_at=now, host="h", correlation_key="T1000", rule_title="r0", rule_file=None, technique_id="T1000", technique_name=None,
                     severity="medium", detection=kinds[0], anomaly_score=None, status="new", first_seen=now, last_seen=now,  # type: ignore[arg-type]
                     event_ids=[], hit_count=len(kinds), scenario=None, rule_hits=rules, mitre_hints=[r.techniques[0] for r in rules])
 
@@ -115,7 +116,8 @@ def test_sigma_hint_is_built_from_an_alert_and_is_never_verified(client, replay_
     assert hint.alert_id == alert.id and hint.host == alert.host and hint.severity == "high"
     assert hint.techniques == alert.mitre_hints == ["T1003.001"] and hint.rules == alert.rule_hits
     state_value = hint.model_dump(mode="json")  # what goes into IncidentState.sigma_hint
-    assert state_value["verified"] is False and state_value["rules"][0]["title"] == "Lsass Memory Dump via Comsvcs DLL"
+    assert state_value["verified"] is False
+    assert {r["title"] for r in state_value["rules"]} == {"Lsass Memory Dump via Comsvcs DLL", "Potential Credential Dumping Activity Via LSASS"}
 
 
 @pytest.mark.parametrize(("kinds", "expected"), [(("sigma",), "sigma"), (("fallback",), "fallback"), (("sigma", "fallback"), "mixed")])
