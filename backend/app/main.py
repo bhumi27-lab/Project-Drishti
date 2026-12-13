@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.router import api_router
+from app.llm.provider import LLMHealth, get_provider
 from app.services.replay_service import get_replay_service
 
 # Browser origins allowed to call the API (the Vite dev server). Override: CORS_ORIGINS=a,b
@@ -31,5 +32,11 @@ app.include_router(api_router, prefix="/api/v1")
 
 @app.get("/health")
 def health() -> dict[str, str]:
-    # TODO: report status of db, chroma and ollama (docs/PROJECT_PLAN.md 7.5).
+    """Liveness only (fast, no outside calls)."""
     return {"status": "ok"}
+
+
+@app.get("/health/llm", response_model=LLMHealth)
+def health_llm() -> LLMHealth:
+    """Whether the configured LLM provider can answer, in one actionable line. Uses only the interface."""
+    return get_provider().health()

@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     NVIDIA_API_KEY: SecretStr | None = None
     NVIDIA_MODEL: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     NVIDIA_BASE_URL: str = "https://integrate.api.nvidia.com/v1"  # OpenAI-compatible chat completions
+    NVIDIA_RPM: int = 40  # client-side limit; the free tier allows about 40 requests a minute
+    LLM_TIMEOUT_SECONDS: float = 120.0  # per request (a 3B model on a laptop CPU can be slow)
+    LLM_MAX_RETRIES: int = 2  # for timeouts, 429 and 5xx, with exponential backoff
 
     @property
     def DATABASE_URL(self) -> str:
