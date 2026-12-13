@@ -22,7 +22,8 @@ from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 from string import Template
-from typing import Any, Literal
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ValidationError
 
@@ -30,6 +31,9 @@ from app.llm.json_output import InvalidModelOutput, extract_json_object
 from app.llm.provider import LLMError, LLMProvider, LLMUnavailable
 from app.orchestration.state import IncidentState
 from app.schemas.verdict import DetectiveVerdict, verdict_json_schema
+
+if TYPE_CHECKING:
+    from app.rag.retriever import Retriever
 
 PROMPTS_DIR = Path(__file__).resolve().parents[1] / "llm" / "prompts"
 MAX_EVENTS = 15
@@ -250,6 +254,67 @@ class Detective:
         return outcome(None, "human", "the LLM gave no valid verdict after one retry", MAX_ATTEMPTS)
 
 
-def investigate(state: IncidentState) -> IncidentState:
-    """Graph node: retrieve, assess, set llm_verdict (with the context-request loop). Wired in Phase 5 item 6."""
-    raise NotImplementedError
+# --- the graph node --------------------------------------------------------------------------------
+
+
+RETRIEVAL_EVENTS = {"mitre_retrieved", "retrieval_failed", "retrieval_skipped"}
+
+
+def _retrieve(retriever: "Retriever | None", state: IncidentState) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """MITRE matches for the alert, once per incident. A store that is down is audited, not fatal."""
+    if retriever is None:
+        return [], _audit("retrieval_skipped", {"reason": "no retriever configured"})
+    hints = list((state.get("alert") or {}).get("mitre_hints") or (state.get("sigma_hint") or {}).get("techniques") or [])
+    try:
+        result = retriever.retrieve(hints, state.get("events") or [])
+    except Exception as exc:  # ChromaDB down, embedder missing: the Detective still reasons, the Gate sees no MITRE signal
+        return [], _audit("retrieval_failed", {"error": str(exc)[:300]})
+    matches = [m.model_dump(mode="json") for m in result.matches]
+    return matches, _audit("mitre_retrieved", {
+        "query": result.query[:500],
+        "hinted": [(m.technique_id, m.similarity) for m in result.hinted],
+        "semantic": [(m.technique_id, m.similarity) for m in result.semantic],
+        "missing_hints": result.missing_hints,
+    })
+
+
+def detective_node(detective: Detective, retriever: "Retriever | None" = None) -> Callable[[IncidentState], IncidentState]:
+    """The graph node: retrieve (first visit only), assess, set ``llm_verdict``.
+
+    While ``context_requests`` is below the limit the Detective may ask for more context;
+    after that its verdict goes on as it is (``route`` "gate"), so the loop always ends.
+    """
+    from app.agents.watcher import MAX_CONTEXT_REQUESTS
+
+    def node(state: IncidentState) -> IncidentState:
+        audit = list(state.get("audit", []))
+        matches = list(state.get("mitre_matches") or [])
+        if not any(a.get("event") in RETRIEVAL_EVENTS for a in audit):  # first visit: retrieve once per incident
+            matches, entry = _retrieve(retriever, state)
+            audit.append(entry)
+        out = detective.assess(
+            state.get("alert") or {},
+            state.get("sigma_hint") or {},
+            state.get("events") or [],
+            state.get("related_events") or [],
+            matches,
+            allow_more_context=state.get("context_requests", 0) < MAX_CONTEXT_REQUESTS,
+        )
+        verdict = out.verdict.model_dump(mode="json") if out.verdict else {}
+        meta = {"route": out.route, "reason": out.reason, "provider": out.provider, "model": out.model,
+                "attempts": out.attempts, "latency_ms": out.latency_ms, "errors": out.errors}
+        return {**state, "mitre_matches": matches, "llm_verdict": {**verdict, **meta}, "audit": audit + out.audit}
+
+    return node
+
+
+def after_detective(state: IncidentState) -> Literal["fetch_context", "gate", "human"]:
+    """Where the graph goes next: more context (within the limit), the Gate, or a human."""
+    from app.agents.watcher import MAX_CONTEXT_REQUESTS
+
+    route = (state.get("llm_verdict") or {}).get("route", "human")
+    if route == "context" and state.get("context_requests", 0) < MAX_CONTEXT_REQUESTS:
+        return "fetch_context"
+    if route in ("context", "gate"):
+        return "gate"
+    return "human"
