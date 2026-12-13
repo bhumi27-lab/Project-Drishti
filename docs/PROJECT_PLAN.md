@@ -65,8 +65,8 @@ Two key ideas to show off:
 | Charts | Recharts | Use sparingly |
 | Backend | FastAPI (Python 3.11+) | Pydantic v2, Uvicorn |
 | Orchestration | LangGraph | Shared `IncidentState` passed between nodes |
-| LLM | One `LLMProvider` interface, two implementations, chosen by config (`LLM_PROVIDER`): **Ollama** serving Llama 3.2 3B (quantized), local, default; **NVIDIA Nemotron Super** via API, opt-in | Detective code only sees `LLMProvider`; with Nemotron, alert text leaves the machine, so the offline demo and evaluation baseline use Ollama |
-| Embeddings | `nomic-embed-text` via Ollama (fallback: `all-MiniLM-L6-v2`) | |
+| LLM | One `LLMProvider` interface, two implementations, chosen by config (`LLM_PROVIDER`): **Ollama** serving Llama 3.2 3B (`OLLAMA_MODEL=llama3.2:3b`, quantized), local, default; **NVIDIA Nemotron Super** via API (`NVIDIA_MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b`, OpenAI-compatible endpoint `NVIDIA_BASE_URL`), opt-in | Detective code only sees `LLMProvider`; with Nemotron, alert text leaves the machine, so the offline demo and evaluation baseline use Ollama |
+| Embeddings | `all-MiniLM-L6-v2` on the CPU (ONNX, ChromaDB's built-in function), default; `nomic-embed-text` via Ollama as an option (`EMBED_PROVIDER=ollama`) | No extra service and no PyTorch for the default; see `docs/decisions.md` (2026-12-13) |
 | Vector DB | ChromaDB | MITRE ATT&CK techniques |
 | Relational DB | PostgreSQL | SQLAlchemy 2 + Alembic |
 | Detection rules | Sigma rules parsed by **pySigma** (`sigma`), evaluated per event by `scan_service/sigma_matcher.py` | Vedang's `SigmaScanEngine` (`backend/app/scan_service/`), Tier 1 of the Watcher |
@@ -465,7 +465,7 @@ This gives 3 auto, 2 human and 1 dismiss: every route of the gate is shown by re
 - [x] Tests: each attack slice triggers its expected rules; background slices trigger none (`test_scan_engine.py`: exact Sigma hits per rule for all 6 attack slices, zero on all 7 background slices, batch scan = event by event, no rule errors; the fallback checks are covered in `test_watcher.py`)
 
 ### Phase 5 — RAG + Detective
-- [ ] Download MITRE ATT&CK Enterprise JSON into `data/mitre/`
+- [x] Download MITRE ATT&CK Enterprise JSON into `data/mitre/`: `scripts/download_mitre.py` (latest, or `--version` to pin, or `--from-file`) fetches the STIX 2.1 bundle from `mitre-attack/attack-stix-data`; `rag/mitre_data.py` keeps techniques + sub-techniques with a `mitre-attack` T-id that are not revoked or deprecated (id, name, full name with the parent in front, tactics in matrix order, platforms, description, URL). **ATT&CK Enterprise v20.1**: 867 attack-patterns, 149 revoked and 12 deprecated dropped, 706 kept (227 techniques + 479 sub-techniques). The bundle and `techniques.json` are git-ignored; `data/mitre/attack_version.yaml` (version, source, SHA-256, counts) is kept. `tests/test_mitre_data.py`
 - [ ] `ingest_mitre.py`: technique id, name, tactic, description into ChromaDB
 - [ ] Retriever: direct lookup of hinted technique ids + semantic top-k with similarity
 - [ ] `LLMProvider` interface (`llm/provider.py`: one `generate_json(prompt) -> text` style method plus `health()`), `OllamaProvider` (default, Llama 3.2 3B) and `NemotronProvider` (NVIDIA Nemotron Super API; key from `.env`, never in git), selected by `LLM_PROVIDER`; the Detective and `/health` only use the interface; tests run on a fake provider
@@ -619,3 +619,4 @@ Larger local models · more knowledge sources (CVE, threat intel feeds) · advan
 | 2026-12-12 | 4 | Item 6: alerts correlate per host + parent technique (both LSASS rules now one T1003 alert) in a 60 s window, 10 min cap, looked up in PostgreSQL via new `alerts.correlation_key` (migration on top of mine); 255 backend tests pass, frontend builds |
 | 2026-12-12 | 4 | Item 7: `fetch_context()` (host / user / process / ProcessGuid in a time window, parent chains by ProcessGuid) as a service + graph node with a strict `ContextQuery`, max 2 requests, audited; GIN index on `logs.parsed` (migration on top of mine); 273 backend tests pass |
 | 2026-12-12 | 4 | Item 8: Tier-2 Isolation Forest on per-host 60 s windows (Sysmon time), trained only on the background slices, model + score report in `data/models/`, score on `alerts.anomaly_score`; attacks 0.60-0.67 vs held-out background median 0.525 / p95 0.601 (narrow); 289 backend tests pass. Phase 4 complete |
+| 2026-12-13 | 5 | Item 1: MITRE ATT&CK Enterprise v20.1 downloaded, 706 live techniques + sub-techniques kept (`scripts/download_mitre.py`, `data/mitre/attack_version.yaml`); model choices in config + `.env.example` (embeddings now MiniLM by default, see decisions.md); 295 backend tests pass |

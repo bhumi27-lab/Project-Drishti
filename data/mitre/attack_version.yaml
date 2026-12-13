@@ -1,0 +1,13 @@
+# Written by scripts/download_mitre.py; the bundle and techniques.json are git-ignored.
+domain: enterprise-attack
+attack_version: '20.1'
+stix_spec_version: '2.1'
+collection_modified: '2026-11-05T15:11:27.678Z'
+source: https://raw.githubusercontent.com/mitre-attack/attack-stix-data/master/enterprise-attack/enterprise-attack.json
+sha256: 539a843a7b53ed9749740b2123dddae3726b1a4831841c32aca740b011b910b5
+downloaded_at: '2026-12-13T08:15:22+00:00'
+kept:
+  techniques: 227
+  sub_techniques: 479
+  total: 706
+filter: attack-pattern with a mitre-attack T-id; not revoked, not x_mitre_deprecated
