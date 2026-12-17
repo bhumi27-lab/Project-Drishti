@@ -82,7 +82,7 @@ def _status_lines(s: dict) -> list[str]:
     if s["state"] != "idle":
         lines.append(f"  speed {s['speed']}x, an attack after every {s['attack_every_slices']} background slices")
         lines.append(f"  mixing in: {', '.join(s['scenarios'])}")
-        lines.append(f"  played: {s['slices_played']} slices ({s['attacks_played']} attacks), {s['events_played']} events")
+        lines.append(f"  played: {s['slices_played']} slices ({s['attacks_played']} attacks), {s['events_played']} events" + (f", {s['events_dropped']} dropped by blocks" if s.get('events_dropped') else ""))
         if s["current"]:
             lines.append(f"  now: {s['current']}")
         if s["last_attack"]:

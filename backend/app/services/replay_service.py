@@ -8,6 +8,9 @@ and handed to ``on_event`` (the Watcher, from milestone 2).
 Pacing keeps the original gaps between events divided by ``speed``, with each gap
 capped at ``MAX_GAP_SECONDS``. A very short attack is stretched to at least
 ``min_duration`` seconds (an equal pause between events) so a human can watch it.
+
+The replayer honours the Bouncer: an event a simulated block would have stopped is
+dropped before it is stored (``services/containment_service.py``), and counted.
 """
 
 import asyncio
@@ -29,6 +32,7 @@ from app.ingest.normalize import normalize_file
 from app.schemas.event import NormalizedEvent
 from app.schemas.event import SCENARIO_BACKGROUND
 from app.schemas.replay import ReplayRunOut, ReplayStartRequest, ReplayStatusOut, ScenarioInfo
+from app.services.containment_service import ContainmentFilter
 from app.services.event_hub import EventHub, get_hub
 from app.services.event_pipeline import REPLAY_DIR, EventHandler, EventPipeline, get_event_pipeline
 
@@ -80,6 +84,7 @@ class ReplayRun:
     duration: float
     status: RunStatus = "running"
     played: int = 0
+    dropped: int = 0  # stopped by a simulated block, never stored
     error: str | None = None
     task: "asyncio.Task[None] | None" = field(default=None, repr=False)
 
@@ -93,6 +98,8 @@ class ReplayRun:
             speed=self.speed,
             duration_seconds=round(self.duration, 2),
             status=self.status,
+            played=self.played,
+            dropped=self.dropped,
         )
 
 
@@ -114,6 +121,7 @@ class LoopRun:
     slices_played: int = 0
     attacks_played: int = 0
     events_played: int = 0
+    events_dropped: int = 0
     current: str | None = None
     last_attack: str | None = None
     error: str | None = None
@@ -130,6 +138,7 @@ class ReplayService:
         pipeline: EventPipeline | None = None,
     ) -> None:
         self.pipeline = pipeline or EventPipeline(session_factory, hub, on_event)  # save + broadcast + Watcher
+        self.containment = ContainmentFilter(session_factory)
         self._dir = replay_dir
         self.runs: dict[str, ReplayRun] = {}
         self.loop_run: LoopRun | None = None  # the current or most recent loop
@@ -188,8 +197,12 @@ class ReplayService:
         run.task = asyncio.get_running_loop().create_task(self._play(run, events, delays))
         return run
 
-    async def _stream(self, events: list[NormalizedEvent], delays: list[float], on_played: Callable[[], None]) -> None:
-        """Play events on their schedule: each is re-stamped to now and goes through the shared pipeline."""
+    async def _stream(self, events: list[NormalizedEvent], delays: list[float], on_played: Callable[[], None],
+                      on_dropped: Callable[[], None]) -> None:
+        """Play events on their schedule: each is re-stamped to now and goes through the shared pipeline.
+
+        Unless a simulated block stops it: then it is counted and goes nowhere.
+        """
         loop = asyncio.get_running_loop()
         start = loop.time()
         due = 0.0
@@ -198,6 +211,11 @@ class ReplayService:
             wait = start + due - loop.time()  # absolute schedule: no drift from slow inserts
             if wait > 0:
                 await asyncio.sleep(wait)
+            reason = None if self.containment.nothing_blocked() else await run_in_threadpool(self.containment.reason_to_drop, event)
+            if reason is not None:
+                log.debug("replay dropped an event of %s: %s", event.host, reason)
+                on_dropped()
+                continue
             in_flight = asyncio.ensure_future(self.pipeline.process(event.model_copy(update={"timestamp": datetime.now(UTC)})))
             try:
                 await asyncio.shield(in_flight)
@@ -213,8 +231,11 @@ class ReplayService:
         def played() -> None:
             run.played += 1
 
+        def dropped() -> None:
+            run.dropped += 1
+
         try:
-            await self._stream(events, delays, played)
+            await self._stream(events, delays, played, dropped)
             run.status = "done"
         except asyncio.CancelledError:
             run.status = "cancelled"
@@ -286,7 +307,10 @@ class ReplayService:
                 def played() -> None:
                     st.events_played += 1
 
-                await self._stream(events, delays, played)
+                def dropped() -> None:
+                    st.events_dropped += 1
+
+                await self._stream(events, delays, played, dropped)
                 st.slices_played += 1
                 if is_attack:
                     st.attacks_played += 1
@@ -318,6 +342,7 @@ class ReplayService:
             slices_played=st.slices_played,
             attacks_played=st.attacks_played,
             events_played=st.events_played,
+            events_dropped=st.events_dropped,
             current=st.current,
             last_attack=st.last_attack,
             error=st.error,

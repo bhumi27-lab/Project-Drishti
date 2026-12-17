@@ -37,6 +37,8 @@ class ReplayRunOut(BaseModel):
     speed: float  # as requested
     duration_seconds: float  # how long the replay will take
     status: Literal["running", "done", "failed", "cancelled"]
+    played: int = 0  # stored and checked so far
+    dropped: int = 0  # stopped by a simulated block (blocked IP, isolated host, killed process)
 
 
 class ReplayStartRequest(BaseModel):
@@ -66,6 +68,7 @@ class ReplayStatusOut(BaseModel):
     slices_played: int = 0
     attacks_played: int = 0
     events_played: int = 0
+    events_dropped: int = 0  # stopped by a simulated block
     current: str | None = None  # the slice playing now
     last_attack: str | None = None
     error: str | None = None

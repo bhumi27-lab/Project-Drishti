@@ -19,6 +19,7 @@ from app.mitigation.base import MitigationAdapter
 from app.mitigation.guard import refusal
 from app.mitigation.simulated import SimulatedAdapter
 from app.orchestration.state import IncidentState
+from app.services.containment_service import containment_changed
 from app.schemas.action import ActionResult, PlannedAction
 
 if TYPE_CHECKING:
@@ -84,6 +85,8 @@ def respond(state: IncidentState, session_factory: "sessionmaker[Session] | None
             db.add(Action(investigation_id=investigation_id, type=action.type, target=action.target, mode=settings.MITIGATION_MODE,
                           executed_by=executed_by or "bouncer", success=refused is None, detail=detail))
         db.commit()  # the effect and its record together
+    if refused is None:
+        containment_changed()  # the replay honours it from the next event on
 
     result = ActionResult(status="executed" if refused is None else "refused", detail=detail or "", mode=settings.MITIGATION_MODE,
                           executed_by=executed_by or "bouncer")

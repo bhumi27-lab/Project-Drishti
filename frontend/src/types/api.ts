@@ -121,4 +121,6 @@ export interface ReplayRun {
   speed: number
   duration_seconds: number
   status: 'running' | 'done' | 'failed' | 'cancelled'
+  played: number
+  dropped: number // stopped by a simulated block (blocked IP, isolated host, killed process)
 }
