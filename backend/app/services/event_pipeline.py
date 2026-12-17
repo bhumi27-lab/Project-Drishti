@@ -87,16 +87,26 @@ def load_anomaly_model(path: Path = ANOMALY_MODEL_PATH) -> "AnomalyModel | None"
 
 @lru_cache
 def get_event_pipeline() -> EventPipeline:
-    """The app's pipeline, wired to the Watcher. One instance, so replay and ingest share its alert merging."""
+    """The app's pipeline, wired to the Watcher (and through it to the investigation queue, if AUTO_INVESTIGATE).
+
+    One instance, so replay and ingest share its alert merging.
+    """
     from app.agents.watcher import WatcherLite, fallback_techniques_from_manifest
     from app.db.session import SessionLocal  # lazy: needs the database settings
     from app.ingest.slicing import load_sigma_rules
+
+    from app.core.config import get_settings
 
     hub = get_hub()
     rules = load_sigma_rules(SIGMA_RULES_DIR)
     if rules.failed:
         log.warning("%d Sigma rule(s) cannot load and are skipped: %s", len(rules.failed), ", ".join(rules.failed))
+    on_alert = None
+    if get_settings().AUTO_INVESTIGATE:
+        from app.services.investigation_queue import get_investigation_queue
+
+        on_alert = get_investigation_queue().on_alert
     watcher = WatcherLite(
-        SessionLocal, hub, rules, fallback_techniques_from_manifest(REPLAY_DIR), anomaly=load_anomaly_model()
+        SessionLocal, hub, rules, fallback_techniques_from_manifest(REPLAY_DIR), anomaly=load_anomaly_model(), on_alert=on_alert
     )
     return EventPipeline(SessionLocal, hub, on_event=watcher.handle)

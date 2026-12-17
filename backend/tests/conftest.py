@@ -21,6 +21,9 @@ if not (ROOT / ".env").exists():  # CI / fresh clone without a .env
     os.environ.setdefault("POSTGRES_USER", "drishti")
     os.environ.setdefault("POSTGRES_PASSWORD", "drishti")
 os.environ["POSTGRES_DB"] = os.environ.get("TEST_POSTGRES_DB", "drishti_test")
+# The app must never start real investigations in tests (they would call the configured LLM). Tests that
+# need the queue build their own, with a fake LLM.
+os.environ["AUTO_INVESTIGATE"] = "false"
 
 
 @pytest.fixture(scope="session")

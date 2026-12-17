@@ -50,6 +50,11 @@ class Settings(BaseSettings):
     GATE_MAX_DISAGREEMENT: Annotated[float, Field(ge=0, le=1)] = 0.50  # two signals further apart than this: a person decides
     GATE_SIGMA_LEVELS: SigmaLevelScores = SigmaLevelScores()
 
+    # Automatic investigations: every new alert gets one, through a small queue (services/investigation_queue.py).
+    AUTO_INVESTIGATE: bool = True
+    AUTO_INVESTIGATE_WORKERS: Annotated[int, Field(ge=1, le=8)] = 1  # investigations at the same time; 1 keeps the LLM rate low
+    AUTO_INVESTIGATE_DELAY_SECONDS: Annotated[float, Field(ge=0, le=300)] = 10.0  # start once the alert had no new hit this long
+
     # Mitigation. Only "simulated" exists; "real" makes the Bouncer refuse every action.
     MITIGATION_MODE: Literal["simulated", "real"] = "simulated"
     # Comma-separated targets no action may ever touch, also if an analyst approves it. IPs or

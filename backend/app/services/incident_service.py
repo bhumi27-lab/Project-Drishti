@@ -92,6 +92,53 @@ class IncidentService:
             db.commit()
             return db.scalars(select(Investigation.id).where(Investigation.alert_id == alert_id)).one()
 
+    def open_new(self, alert_id: uuid.UUID) -> uuid.UUID | None:
+        """Like ``open``, but only if the alert had no incident yet: the new id, or None. Never two for one alert."""
+        with self._session_factory() as db:
+            alert = db.get(Alert, alert_id)
+            if alert is None:
+                raise LookupError(f"alert {alert_id} does not exist")
+            new_id = db.scalar(
+                insert(Investigation)
+                .values(id=uuid.uuid4(), alert_id=alert.id, stage="watcher", status="open", severity=alert.severity,
+                        summary=f"{alert.rule_title} on {alert.host}", technique_id=alert.technique_id,
+                        technique_name=alert.technique_name)
+                .on_conflict_do_nothing(index_elements=["alert_id"])
+                .returning(Investigation.id)
+            )
+            if new_id is not None and alert.status == "new":
+                alert.status = "investigating"
+            db.commit()
+            return new_id
+
+    def unfinished(self) -> list[uuid.UUID]:
+        """Incidents that were queued or cut off mid-run (not the ones waiting for a person), oldest first."""
+        with self._session_factory() as db:
+            return list(db.scalars(
+                select(Investigation.id)
+                .where(Investigation.closed_at.is_(None), Investigation.stage != "human")
+                .order_by(Investigation.created_at)
+            ))
+
+    def hand_to_human(self, incident_id: uuid.UUID, reason: str) -> StateSnapshot:
+        """When a run fails: stop where it is and let a person decide, with the reason on record.
+
+        Nothing is executed on the way: the graph goes from the Detective straight to the review.
+        """
+        snap = self.snapshot(incident_id)
+        if is_waiting(snap) or (snap.values and not snap.next):
+            return self._sync(incident_id)
+        values = dict(snap.values)
+        if not values:
+            with self._session_factory() as db:
+                rec = db.get_one(Investigation, incident_id)
+                values = dict(new_incident_state(str(incident_id), {"id": str(rec.alert_id)}, [], {}))
+        entry = {"at": datetime.now(UTC).isoformat(), "actor": "orchestrator", "event": "run_failed", "details": {"reason": reason}}
+        update = {**values, "llm_verdict": {**(values.get("llm_verdict") or {}), "route": "human", "reason": reason},
+                  "decision": "human", "audit": [*values.get("audit", []), entry]}
+        self._graph.update_state(self._config(incident_id), update, as_node="detective")
+        return self._advance(incident_id, None)
+
     def run(self, incident_id: uuid.UUID) -> StateSnapshot:
         """Run until it ends or pauses for a person.
 

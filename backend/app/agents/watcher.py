@@ -12,7 +12,7 @@ turns a hit into an alert. It never looks at the ``scenario`` label of an event
 import asyncio
 import logging
 from collections import deque
-from collections.abc import Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -143,6 +143,7 @@ class WatcherLite:
         window_seconds: float = CORRELATION_WINDOW_SECONDS,
         max_span_seconds: float = MAX_ALERT_SPAN_SECONDS,
         anomaly: AnomalyModel | None = None,
+        on_alert: "Callable[[AlertOut], Awaitable[None]] | None" = None,
     ) -> None:
         self._session_factory = session_factory
         self._hub = hub
@@ -153,6 +154,7 @@ class WatcherLite:
         self._lock = asyncio.Lock()  # two overlapping replays must not both open the same alert
         self._anomaly = anomaly  # Tier 2; None = no model file, alerts keep anomaly_score null
         self._recent: dict[str, deque[WindowEvent]] = {}  # per host, the last events, for Tier-2 windows
+        self._on_alert = on_alert  # told about every new or updated alert (the investigation queue)
 
     @property
     def match_errors(self) -> int:
@@ -214,10 +216,18 @@ class WatcherLite:
         if not groups:
             return
         score = self.anomaly_score(event)
+        alerts: list[AlertOut] = []
         async with self._lock:  # in-process: two overlapping streams must not both open the same alert
             for key, detections in groups.items():
                 alert = await run_in_threadpool(self._record, event, key, detections, score)
                 self._hub.publish("alert", alert)
+                alerts.append(alert)
+        for alert in alerts:
+            if self._on_alert is not None:
+                try:
+                    await self._on_alert(alert)
+                except Exception:  # never let it stop the stream
+                    log.exception("on_alert failed for alert %s", alert.id)
 
     def anomaly_score(self, event: NormalizedEvent) -> float | None:
         """Tier 2: Isolation Forest score (0-1) of the host's window ending at this event, if a model is loaded."""

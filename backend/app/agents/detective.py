@@ -258,6 +258,37 @@ class Detective:
 
 
 RETRIEVAL_EVENTS = {"mitre_retrieved", "retrieval_failed", "retrieval_skipped"}
+HEALTH_TTL_SECONDS = 30.0
+
+
+class HealthCheck:
+    """``provider.health()`` before the Detective asks, so a provider that is down gives a clear reason, not a timeout.
+
+    A healthy answer is reused for ``ttl`` seconds (Nemotron's check is an API call); a failed one is not,
+    so a provider that comes back is used at once.
+    """
+
+    def __init__(self, provider: LLMProvider, ttl: float = HEALTH_TTL_SECONDS, clock: Callable[[], float] | None = None) -> None:
+        import threading
+        import time
+
+        self._provider = provider
+        self._ttl = ttl
+        self._clock = clock or time.monotonic
+        self._ok_until = float("-inf")
+        self._lock = threading.Lock()  # investigations can run in parallel threads
+
+    def __call__(self) -> tuple[bool, str]:
+        with self._lock:
+            if self._clock() < self._ok_until:
+                return True, "healthy (checked recently)"
+            try:
+                health = self._provider.health()
+            except Exception as exc:  # a health check must never crash the investigation
+                return False, f"{type(exc).__name__}: {str(exc)[:200]}"
+            if health.ok:
+                self._ok_until = self._clock() + self._ttl
+            return health.ok, health.detail
 
 
 def _retrieve(retriever: "Retriever | None", state: IncidentState) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -278,8 +309,9 @@ def _retrieve(retriever: "Retriever | None", state: IncidentState) -> tuple[list
     })
 
 
-def detective_node(detective: Detective, retriever: "Retriever | None" = None) -> Callable[[IncidentState], IncidentState]:
-    """The graph node: retrieve (first visit only), assess, set ``llm_verdict``.
+def detective_node(detective: Detective, retriever: "Retriever | None" = None,
+                   health: HealthCheck | None = None) -> Callable[[IncidentState], IncidentState]:
+    """The graph node: retrieve (first visit only), check the provider (if ``health`` is given), assess, set ``llm_verdict``.
 
     While ``context_requests`` is below the limit the Detective may ask for more context;
     after that its verdict goes on as it is (``route`` "gate"), so the loop always ends.
@@ -292,6 +324,14 @@ def detective_node(detective: Detective, retriever: "Retriever | None" = None) -
         if not any(a.get("event") in RETRIEVAL_EVENTS for a in audit):  # first visit: retrieve once per incident
             matches, entry = _retrieve(retriever, state)
             audit.append(entry)
+        if health is not None:
+            ok, detail = health()
+            if not ok:
+                base = {"provider": detective.provider.name, "model": detective.provider.model}
+                reason = f"LLM health check failed: {detail}"
+                verdict = {"route": "human", "reason": reason, "attempts": 0, "latency_ms": 0, "errors": [detail], **base}
+                entry = _audit("llm_unavailable", {**base, "error": detail, "stage": "health check"})
+                return {**state, "mitre_matches": matches, "llm_verdict": verdict, "audit": audit + [entry]}
         out = detective.assess(
             state.get("alert") or {},
             state.get("sigma_hint") or {},

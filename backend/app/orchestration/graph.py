@@ -77,10 +77,11 @@ class _LazyRetriever:
 
 def _default_detective() -> Node:
     """The Detective on the configured LLM provider and the MITRE store."""
-    from app.agents.detective import Detective, detective_node, known_attack_techniques
+    from app.agents.detective import Detective, HealthCheck, detective_node, known_attack_techniques
     from app.llm.provider import get_provider
 
-    return detective_node(Detective(get_provider(), known_attack_techniques()), _LazyRetriever())  # type: ignore[arg-type]
+    provider = get_provider()
+    return detective_node(Detective(provider, known_attack_techniques()), _LazyRetriever(), HealthCheck(provider))  # type: ignore[arg-type]
 
 
 def default_investigation_graph(session_factory: Any = None) -> Any:

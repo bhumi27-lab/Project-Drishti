@@ -13,9 +13,13 @@ class FakeProvider:
     name = "fake"
     model = "fake-1"
 
-    def __init__(self, *replies: Any, respond: Callable[[str, str], Any] | None = None) -> None:
+    def __init__(self, *replies: Any, respond: Callable[[str, str], Any] | None = None, healthy: bool = True,
+                 health_detail: str = "fake provider") -> None:
         self.replies = list(replies)
         self.respond = respond
+        self.healthy = healthy
+        self.health_detail = health_detail
+        self.health_checks = 0
         self.calls: list[dict[str, Any]] = []
 
     def generate_json(self, system: str, user: str, *, schema: dict[str, Any] | None = None,
@@ -28,7 +32,8 @@ class FakeProvider:
         return LLMReply(text=text, provider=self.name, model=self.model, latency_ms=5, attempts=1)
 
     def health(self) -> LLMHealth:
-        return LLMHealth(provider=self.name, model=self.model, ok=True, detail="fake provider")
+        self.health_checks += 1
+        return LLMHealth(provider=self.name, model=self.model, ok=self.healthy, detail=self.health_detail)
 
 
 def verdict(**overrides: Any) -> dict[str, Any]:
