@@ -319,6 +319,8 @@ watcher ─► detective ─┬─► confidence_gate ─┬─► bouncer ─�
 **Confidence Gate**
 - Signals, each 0–1: `anomaly_score`, `top_mitre_similarity`, `llm_confidence`, `history_signal`
 - `anomaly_score = max(sigma_level_score, isolation_forest_score)` over whichever of the two exist, with Sigma level low 0.40 / medium 0.60 / high 0.85 / critical 0.95 (initial values)
+- `llm_confidence` is the confidence that it is malicious: the model's own number for a malicious verdict, 1 minus it for a benign one, so a sure "benign" pulls the score down
+- `history_signal` = (confirmed + 1) / (confirmed + cleared + 2) over incidents on the same host that an analyst approved or rejected in the last 30 days; unavailable if there are none. The gate's own auto / dismiss decisions do not count, so it cannot confirm itself
 - **Baseline weights** (the starting point; Phase 8 learns and calibrates them): `anomaly 0.30, mitre 0.30, llm 0.30, history 0.10`, so `confidence = Σ weight·signal`. Examiner feedback (Phase I review, 2026-12-10): fixed equal weights are too rigid, so three dynamic rules sit on top of the baseline:
   - **a) Missing signals are redistributed, not zeroed.** A signal that is unavailable (no Isolation Forest score and no Sigma level, so no anomaly score; no history for this host yet) is dropped, and its weight is shared across the available signals in proportion to their weights, so the weights used always sum to 1. Example: no history → `0.33 / 0.33 / 0.33`. If no signal is available at all, the incident goes to human review.
   - **b) Disagreement guard.** If any two available signals differ by more than 0.5 (e.g. high anomaly but MITRE similarity 0.2), the incident goes to `human` **regardless of the total score**, even when the total is above the threshold or below the dismiss line.
@@ -329,7 +331,7 @@ watcher ─► detective ─┬─► confidence_gate ─┬─► bouncer ─�
     | `sigma_precise` | a high or critical Sigma hit, rule is not deprecated: the hit is already precise, so the check is whether MITRE agrees | 0.20 | 0.40 | 0.30 | 0.10 |
     | `iforest_only` | Isolation Forest alert with no Sigma hit: little rule evidence, so lean on anomaly strength and the LLM's reasoning | 0.35 | 0.15 | 0.40 | 0.10 |
     Rule a) is applied to the chosen profile.
-- Routing, after rule b): `confidence ≥ threshold (0.80)` and malicious → `auto`; `0.40 ≤ confidence < threshold` → `human`; `< 0.40` and not malicious → `dismiss` (still logged)
+- Routing, after rule b): `confidence ≥ threshold (0.80)` and malicious → `auto`; `0.40 ≤ confidence < threshold` → `human`; `< 0.40` and not malicious → `dismiss` (still logged); a score and a verdict that contradict each other (high but benign, low but malicious) → `human`. Thresholds, weights and level scores come from `core/config.py` / `.env`
 - `confidence_breakdown` records everything the UI and the audit log need to replay the decision: the raw signals, which were available, the profile name, **the weights actually used** (after redistribution), each signal's contribution, the disagreement flag and the final confidence
 
 **Bouncer**
@@ -484,7 +486,7 @@ This gives 3 auto, 2 human and 1 dismiss: every route of the gate is shown by re
 
 ### Phase 6 — Orchestration, Gate, Bouncer, Human-in-the-loop
 - [x] `IncidentState` + LangGraph graph (section 7.3): `orchestration/graph.py` `build_graph`, checkpoints in PostgreSQL (`orchestration/checkpointer.py`), pause and resume (`agents/human_review.py`, `services/incident_service.py`), tables in migration `e8a4d7c1f390`. Gate and Bouncer are safe placeholders until their items: everything goes to a person, nothing is executed
-- [ ] Confidence Gate with breakdown (`anomaly_score` from Sigma level + Isolation Forest)
+- [x] Confidence Gate with breakdown (`anomaly_score` from Sigma level + Isolation Forest): `agents/confidence_gate.py` (`score` pure, `decide` the node), `schemas/gate.py`, `services/history_service.py`; thresholds, weights and level scores in config; breakdown on `investigations.confidence_breakdown` and in the audit
 - [ ] Dynamic gate rules from the Phase I review (section 7.4), each with unit tests: a) redistribute the weight of unavailable signals proportionally (weights used always sum to 1; no signal at all → human), b) disagreement guard (any two signals more than 0.5 apart → human, whatever the total), c) per-detection-type weight profiles (`default`, `sigma_precise`, `iforest_only`); `confidence_breakdown` stores the weights actually used
 - [ ] Bouncer simulated actions `block_ip`, `kill_process`, `isolate_host` + allowlist guard (IPs and hosts)
 - [ ] Replayer honours actions (drops events from blocked IPs, killed processes, isolated hosts)
@@ -636,3 +638,4 @@ Larger local models · more knowledge sources (CVE, threat intel feeds) · advan
 | 2026-12-13 | 5 | Item 6: context-request loop as a LangGraph investigation graph (Detective <-> `fetch_context`, max 2, ends at gate or human), MITRE retrieval once per incident, `IncidentState.events`; 383 backend tests pass |
 | 2026-12-13 | 5 | Item 7: Detective tests on the fixed sample alert of all 6 scenarios with a fake LLM (two of them through the context loop on PostgreSQL), `scripts/run_detective.py` for real Ollama / Nemotron verdicts; 397 backend tests pass. Phase 5 complete |
 | 2026-12-17 | 6 | Item 1: full LangGraph graph (watcher -> detective + context loop -> gate -> bouncer / human pause / dismiss) with PostgreSQL checkpoints: a paused incident is resumed by a separate process, one cut off mid-run continues at its step; `investigations` + 7 related tables (migration `e8a4d7c1f390`), Alembic ignores the LangGraph tables; 413 backend tests pass |
+| 2026-12-17 | 6 | Item 2: Confidence Gate with baseline weights 0.30 / 0.30 / 0.30 / 0.10, routes at 0.80 and 0.40, history from analyst decisions only, full breakdown stored, everything configurable and validated; an auto action that is not carried out goes to a person; 442 backend tests pass |

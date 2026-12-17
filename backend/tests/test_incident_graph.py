@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import func, select
 
+from app.agents.bouncer import respond
 from app.agents.confidence_gate import after_gate
 from app.agents.detective import Detective, detective_node
 from app.agents.human_review import after_human
@@ -21,6 +22,7 @@ from app.llm.provider import LLMUnavailable
 from app.orchestration.checkpointer import close_checkpointer, open_checkpointer
 from app.orchestration.graph import build_graph, default_graph
 from app.schemas.approval import Review
+from app.schemas.gate import GateBreakdown
 from app.services.event_pipeline import REPLAY_DIR
 from app.services.incident_service import IncidentService, NotAwaitingReview
 from app.services.log_service import save_event
@@ -234,14 +236,30 @@ def test_nul_characters_from_the_model_do_not_break_the_row(alert_id, saver) -> 
     assert row(incident).state["llm_verdict"]["reasoning"] == "dumped lsass"
 
 
-def test_until_the_gate_scores_the_real_graph_never_acts_alone(alert_id, saver, monkeypatch) -> None:
-    import app.llm.provider as provider_module
+def test_the_real_gate_scores_and_its_breakdown_is_stored(alert_id, saver, monkeypatch) -> None:
+    import app.orchestration.graph as graph_module
 
-    monkeypatch.setattr(provider_module, "get_provider", lambda: FakeProvider(verdict(confidence=1.0)))
+    node = detective_node(Detective(FakeProvider(verdict(confidence=0.9)), KNOWN), FakeRetriever())
+    monkeypatch.setattr(graph_module, "_default_detective", lambda: node)
     svc = IncidentService(SessionLocal, default_graph(saver, SessionLocal))
     incident = svc.open(alert_id)
     svc.run(incident)
-    assert row(incident).stage == "human"
+    rec = row(incident)
+    b = GateBreakdown.model_validate(rec.confidence_breakdown)
+    assert rec.confidence == b.confidence == rec.state["confidence"] and rec.decision == b.decision == "human"
+    assert b.signals["mitre"].value == 0.666 and b.signals["llm"].value == 0.9 and b.signals["history"].value is None
+    (entry,) = [a for a in rec.state["audit"] if a["event"] == "gate_decision"]
+    assert entry["actor"] == "gate" and entry["details"] == rec.confidence_breakdown
+
+
+def test_an_automatic_action_that_is_not_carried_out_goes_to_a_person(alert_id, saver) -> None:
+    svc, _ = service(saver, verdict(), decision="auto", bouncer=respond)  # the Bouncer cannot act yet
+    incident = svc.open(alert_id)
+    svc.run(incident)
+    rec = row(incident)
+    assert (rec.stage, rec.status, rec.decision) == ("human", "open", "human")  # never reported as "blocked"
+    svc.resume(incident, APPROVE)
+    assert row(incident).stage == "closed"  # asked once, not again and again
 
 
 def test_routing_fails_towards_a_person() -> None:

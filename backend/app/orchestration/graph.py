@@ -2,6 +2,7 @@
 
 watcher -> detective -> (needs context & requests < 2 -> fetch_context -> detective)
         -> gate -> bouncer | human_review (pause) -> bouncer / end | dismiss
+           bouncer could not act on its own -> human_review
 
 ``build_graph`` is the whole pipeline; with a checkpointer a paused incident survives a
 restart. ``build_investigation_graph`` is the Detective part alone (no gate, no pause).
@@ -43,6 +44,7 @@ def build_investigation_graph(detective: Node, fetch_context: Node) -> Any:
 def build_graph(*, watcher: Node, detective: Node, fetch_context: Node, gate: Node, bouncer: Node,
                 checkpointer: "BaseCheckpointSaver | None" = None) -> Any:
     """The full incident graph. ``human_review`` pauses it, which needs a checkpointer."""
+    from app.agents.bouncer import after_bouncer
     from app.agents.confidence_gate import after_gate, dismiss
     from app.agents.detective import after_detective
     from app.agents.human_review import after_human, human_review
@@ -58,7 +60,7 @@ def build_graph(*, watcher: Node, detective: Node, fetch_context: Node, gate: No
     graph.add_edge("fetch_context", "detective")
     graph.add_conditional_edges("gate", after_gate, {"bouncer": "bouncer", "human_review": "human_review", "dismiss": "dismiss"})
     graph.add_conditional_edges("human_review", after_human, {"bouncer": "bouncer", "end": END})
-    graph.add_edge("bouncer", END)
+    graph.add_conditional_edges("bouncer", after_bouncer, {"human_review": "human_review", "end": END})
     graph.add_edge("dismiss", END)
     return graph.compile(checkpointer=checkpointer)
 
@@ -98,7 +100,7 @@ def default_graph(checkpointer: "BaseCheckpointSaver", session_factory: Any = No
         watcher=partial(watch, session_factory=session_factory),
         detective=_default_detective(),
         fetch_context=partial(fetch_context, session_factory=session_factory),
-        gate=decide,
+        gate=partial(decide, session_factory=session_factory),
         bouncer=respond,
         checkpointer=checkpointer,
     )

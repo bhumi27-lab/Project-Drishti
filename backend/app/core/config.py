@@ -1,13 +1,15 @@
 """Application settings loaded from environment / .env."""
 
-# TODO (Phase 6): MITIGATION_MODE=simulated|real, CONFIDENCE_THRESHOLD=0.8, IP allowlist.
+# TODO (Phase 6 item 4): MITIGATION_MODE=simulated|real, IP and host allowlists.
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.schemas.gate import GateWeights, SigmaLevelScores
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
@@ -39,6 +41,19 @@ class Settings(BaseSettings):
     LLM_TIMEOUT_SECONDS: float = 120.0  # per request (a 3B model on a laptop CPU can be slow)
     LLM_MAX_RETRIES: int = 2  # for timeouts, 429 and 5xx, with exponential backoff
 
+    # Confidence Gate (docs/PROJECT_PLAN.md 7.4). Weights and level scores are JSON in .env, e.g.
+    # GATE_WEIGHTS_DEFAULT={"anomaly":0.3,"mitre":0.3,"llm":0.3,"history":0.1}; weights must sum to 1.
+    CONFIDENCE_THRESHOLD: Annotated[float, Field(ge=0, le=1)] = 0.80  # at or above, and malicious: act alone
+    DISMISS_THRESHOLD: Annotated[float, Field(ge=0, le=1)] = 0.40  # below, and benign: dismiss
+    GATE_WEIGHTS_DEFAULT: GateWeights = GateWeights(anomaly=0.30, mitre=0.30, llm=0.30, history=0.10)
+    GATE_SIGMA_LEVELS: SigmaLevelScores = SigmaLevelScores()
+
+    @model_validator(mode="after")
+    def _thresholds_in_order(self) -> Self:
+        if self.DISMISS_THRESHOLD > self.CONFIDENCE_THRESHOLD:
+            raise ValueError("DISMISS_THRESHOLD must not be above CONFIDENCE_THRESHOLD")
+        return self
+
     @property
     def DATABASE_URL(self) -> str:
         from urllib.parse import quote_plus
@@ -55,6 +70,7 @@ class Settings(BaseSettings):
         env_file=PROJECT_ROOT / ".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        hide_input_in_errors=True,  # a validation error would otherwise print every setting, NVIDIA_API_KEY included
     )
 
 
