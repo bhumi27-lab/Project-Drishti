@@ -27,7 +27,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.config import get_settings
 from app.schemas.alert import AlertOut
-from app.services.incident_service import IncidentService
+from app.services.incident_service import IncidentBusy, IncidentService
 
 log = logging.getLogger(__name__)
 
@@ -155,6 +155,8 @@ class InvestigationQueue:
             self._hits.pop(alert_id, None)  # later hits no longer matter: it is being investigated
         try:
             self.service().run(incident_id)
+        except IncidentBusy:
+            log.info("investigation %s is already being worked on elsewhere; skipped", incident_id)
         except Exception as exc:
             if self._stop.is_set():
                 return

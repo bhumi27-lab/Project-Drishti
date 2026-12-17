@@ -12,6 +12,7 @@ class ApprovalRequest(BaseModel):
 
     decision: ApprovalDecision
     comment: str | None = Field(default=None, max_length=2000)
+    analyst: str = Field(default="analyst", min_length=1, max_length=255, description="Who decides (no login yet)")
 
 
 class Review(ApprovalRequest):

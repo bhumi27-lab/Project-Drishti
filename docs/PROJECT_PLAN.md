@@ -363,7 +363,7 @@ watcher ─► detective ─┬─► confidence_gate ─┬─► bouncer ─�
 | GET | `/api/v1/incidents` | list incidents |
 | GET | `/api/v1/incidents/{id}` | full investigation detail |
 | GET | `/api/v1/approvals` | pending approvals |
-| POST | `/api/v1/approvals/{id}` | approve / reject / escalate |
+| POST | `/api/v1/approvals/{id}` | approve / reject / escalate (`{decision, comment?, analyst?}`); resumes the paused graph and returns the incident afterwards (409 if it is not waiting or is being decided) |
 | GET | `/api/v1/actions` | mitigation history |
 | GET | `/api/v1/stats` | dashboard tiles + chart data |
 | GET/PUT | `/api/v1/settings` | threshold, mitigation mode |
@@ -494,7 +494,7 @@ This gives 3 auto, 2 human and 1 dismiss: every route of the gate is shown by re
 - [x] Dynamic gate rules from the Phase I review (section 7.4), each with unit tests: a) redistribute the weight of unavailable signals proportionally (weights used always sum to 1; no signal at all → human), b) disagreement guard (any two signals more than 0.5 apart → human, whatever the total), c) per-detection-type weight profiles (`default`, `sigma_precise`, `iforest_only`); `confidence_breakdown` stores the weights actually used. Done in `agents/confidence_gate.py` (`weights_used`, `disagreement_of`, `profile_of`), all configurable (`GATE_WEIGHTS_*`, `GATE_MAX_DISAGREEMENT`); rule hits now carry the Sigma rule's `status`
 - [x] Bouncer simulated actions `block_ip`, `kill_process`, `isolate_host` + allowlist guard (IPs and hosts): `agents/bouncer.py`, `mitigation/{planner,guard,simulated}.py`; `MITIGATION_MODE`, `IP_ALLOWLIST` (IPs and networks), `HOST_ALLOWLIST` in config. Includes the gate fail-safe (no `auto` without all core evidence)
 - [x] Replayer honours actions (drops events from blocked IPs, killed processes, isolated hosts): `services/containment_service.py`, dropped events are counted (`dropped` / `events_dropped`), never stored; children found through stored ParentProcessGuid links; live ingest is not filtered; `scripts/release_containment.py` lifts all blocks for the next demo run. Also automatic investigations: `services/investigation_queue.py` (`AUTO_INVESTIGATE`, `_WORKERS`, `_DELAY_SECONDS`)
-- [ ] Human review pause/resume via the Approvals API
+- [x] Human review pause/resume via the Approvals API: `api/v1/routes/approvals.py` (`GET` the waiting incidents with a `reason`, `POST` approve / reject / escalate with optional `comment` and `analyst`), `IncidentService.resume`; the decision goes to `approvals`; one decision at a time per incident (PostgreSQL advisory lock), the loser gets 409
 - [ ] Audit log on every step
 - [ ] WebSocket events for stage changes
 
@@ -646,3 +646,4 @@ Larger local models · more knowledge sources (CVE, threat intel feeds) · advan
 | 2026-12-17 | 6 | Item 3: dynamic gate rules: missing signals' weight shared out in proportion, disagreement guard (gap > 0.5 -> human), weight profiles `default` / `sigma_precise` / `iforest_only`, each tested and configurable. With real signals and assumed LLM verdicts all 6 scenarios go to a person; T1003.001 is closest to auto at 0.7947; 470 backend tests pass |
 | 2026-12-17 | 6 | Item 4: Bouncer with simulated `block_ip` / `kill_process` / `isolate_host`, targets only from logged evidence, allowlist guard for IPs, networks and hosts (refused -> recorded -> human, also after an approval); gate fail-safe: no automatic decision without all core evidence; 527 backend tests pass |
 | 2026-12-17 | 6 | Item 5: the replayer drops events from blocked IPs, isolated hosts and killed processes with their descendants (counted, never stored; `scripts/release_containment.py` lifts them). Plus automatic investigations: one per alert after it goes quiet, a queue of 1 worker, durable across restarts, LLM health check first, failures end with a person; 549 backend tests pass |
+| 2026-12-17 | 6 | Item 6: Approvals API: pending list with the reason each incident waits, approve / reject / escalate resumes the checkpointed graph (approval -> Bouncer at once, refused -> back to the queue with the reason), stored in `approvals`; per-incident advisory lock so two analysts or a worker never decide the same incident twice; 559 backend tests pass |

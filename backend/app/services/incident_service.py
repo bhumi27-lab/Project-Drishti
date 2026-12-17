@@ -6,20 +6,22 @@ The row id is also the graph's thread id.
 """
 
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Any
 
 from langgraph.types import Command, StateSnapshot
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.db.investigation_models import Investigation
+from app.db.investigation_models import Approval, Investigation
 from app.db.live_models import Alert
 from app.orchestration.state import new_incident_state
 from app.schemas.approval import Review
-from app.schemas.incident import IncidentStatus, Stage
+from app.schemas.incident import IncidentOut, IncidentStatus, ProposedAction, Stage
 
 # What the dashboard shows while a node is the next one to run.
 STAGE_OF_NODE: dict[str, Stage] = {
@@ -36,6 +38,31 @@ _REVIEWED: dict[str, IncidentStatus] = {"approve": "approved", "reject": "reject
 
 class NotAwaitingReview(Exception):
     """The incident is not paused for a person (still running, or already closed)."""
+
+
+class IncidentBusy(Exception):
+    """Another request or worker is working on this incident right now."""
+
+
+def waiting_reason(values: dict[str, Any]) -> str | None:
+    """Why a person is asked, in one line: the most specific reason the state holds."""
+    result = (values.get("action") or {}).get("result") or {}
+    if result.get("status") == "refused":
+        return f"the Bouncer refused the action: {result.get('detail')}"
+    if (values.get("confidence_breakdown") or {}).get("reason"):
+        return values["confidence_breakdown"]["reason"]
+    return (values.get("llm_verdict") or {}).get("reason")
+
+
+def incident_out(rec: Investigation, host: str) -> IncidentOut:
+    return IncidentOut(
+        id=str(rec.id), alert_id=str(rec.alert_id), host=host, summary=rec.summary, severity=rec.severity,  # type: ignore[arg-type]
+        stage=rec.stage, technique_id=rec.technique_id, technique_name=rec.technique_name,  # type: ignore[arg-type]
+        confidence=rec.confidence, decision=rec.decision, status=rec.status,  # type: ignore[arg-type]
+        proposed_action=ProposedAction.model_validate(rec.proposed_action) if rec.proposed_action else None,
+        created_at=rec.created_at, closed_at=rec.closed_at,
+        reason=waiting_reason(rec.state or {}) if rec.stage == "human" else None,
+    )
 
 
 def _storable(value: Any) -> Any:
@@ -125,6 +152,10 @@ class IncidentService:
 
         Nothing is executed on the way: the graph goes from the Detective straight to the review.
         """
+        with self._exclusive(incident_id):
+            return self._hand_to_human(incident_id, reason)
+
+    def _hand_to_human(self, incident_id: uuid.UUID, reason: str) -> StateSnapshot:
         snap = self.snapshot(incident_id)
         if is_waiting(snap) or (snap.values and not snap.next):
             return self._sync(incident_id)
@@ -139,12 +170,32 @@ class IncidentService:
         self._graph.update_state(self._config(incident_id), update, as_node="detective")
         return self._advance(incident_id, None)
 
+    @contextmanager
+    def _exclusive(self, incident_id: uuid.UUID) -> Iterator[None]:
+        """One worker or request per incident at a time, also across processes (a PostgreSQL advisory lock).
+
+        The lock belongs to the connection, so a process that dies releases it.
+        """
+        key = {"k": f"investigation:{incident_id}"}
+        with self._session_factory() as db:
+            conn = db.connection(execution_options={"isolation_level": "AUTOCOMMIT"})  # no transaction held open meanwhile
+            if not conn.execute(text("SELECT pg_try_advisory_lock(hashtextextended(:k, 0))"), key).scalar():
+                raise IncidentBusy(f"incident {incident_id} is being worked on")
+            try:
+                yield
+            finally:
+                conn.execute(text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), key)
+
     def run(self, incident_id: uuid.UUID) -> StateSnapshot:
         """Run until it ends or pauses for a person.
 
         Also picks up an incident that was cut off mid-run, at the step it had reached.
-        Does nothing to one that is already waiting or finished.
+        Does nothing to one that is already waiting or finished. ``IncidentBusy`` if someone else is on it.
         """
+        with self._exclusive(incident_id):
+            return self._run(incident_id)
+
+    def _run(self, incident_id: uuid.UUID) -> StateSnapshot:
         snap = self.snapshot(incident_id)
         if not snap.values:
             with self._session_factory() as db:
@@ -158,10 +209,41 @@ class IncidentService:
         return self._advance(incident_id, None)
 
     def resume(self, incident_id: uuid.UUID, review: Review) -> StateSnapshot:
-        """Give the paused graph the analyst's decision and run it to the end."""
-        if not is_waiting(self.snapshot(incident_id)):
-            raise NotAwaitingReview(f"incident {incident_id} is not waiting for a review")
-        return self._advance(incident_id, Command(resume=review.model_dump(mode="json")))
+        """Give the paused graph the analyst's decision and run it on (to the end, or back to a person if the action is refused).
+
+        The decision is stored in ``approvals``. ``NotAwaitingReview`` if it is not paused, ``IncidentBusy`` if
+        another decision on it is being made this moment.
+        """
+        with self._session_factory() as db:
+            if db.get(Investigation, incident_id) is None:
+                raise LookupError(f"incident {incident_id} does not exist")
+        with self._exclusive(incident_id):
+            if not is_waiting(self.snapshot(incident_id)):
+                raise NotAwaitingReview(f"incident {incident_id} is not waiting for a review")
+            snap = self._advance(incident_id, Command(resume=review.model_dump(mode="json")))
+            with self._session_factory() as db:
+                db.add(Approval(investigation_id=incident_id, analyst=review.analyst, decision=review.decision, comment=review.comment))
+                db.commit()
+            return snap
+
+    def pending(self) -> list[IncidentOut]:
+        """Incidents waiting for a person, oldest first (they have waited longest)."""
+        with self._session_factory() as db:
+            rows = db.execute(
+                select(Investigation, Alert.host)
+                .join(Alert, Alert.id == Investigation.alert_id)
+                .where(Investigation.stage == "human", Investigation.closed_at.is_(None))
+                .order_by(Investigation.updated_at, Investigation.id)
+            ).all()
+            return [incident_out(rec, host) for rec, host in rows]
+
+    def get(self, incident_id: uuid.UUID) -> IncidentOut:
+        with self._session_factory() as db:
+            row = db.execute(select(Investigation, Alert.host).join(Alert, Alert.id == Investigation.alert_id)
+                             .where(Investigation.id == incident_id)).first()
+            if row is None:
+                raise LookupError(f"incident {incident_id} does not exist")
+            return incident_out(row[0], row[1])
 
     def _advance(self, incident_id: uuid.UUID, graph_input: Any) -> StateSnapshot:
         # durability="sync": a step is on disk before the next one starts

@@ -33,3 +33,4 @@ class IncidentOut(BaseModel):
     proposed_action: ProposedAction | None = None
     created_at: AwareDatetime
     closed_at: AwareDatetime | None = None
+    reason: str | None = None  # while it waits for a person: why (gate decision, refused action, LLM down, ...)
