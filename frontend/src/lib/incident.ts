@@ -1,13 +1,13 @@
-import { Ban, Gauge, UserX, type LucideIcon } from 'lucide-react'
+import { Ban, OctagonX, Unplug, type LucideIcon } from 'lucide-react'
 import type { GlyphAgent } from '@/components/agents/AgentGlyph'
-import type { ActionType, Actor, AuditEntry, ConfidenceBreakdown, Decision, Incident } from '@/types'
-import { formatPct } from './format'
+import type { ActionType, Actor, AuditEntry, Decision, Incident, RelatedEvent, SignalName } from '@/types'
+import { EVENT_NAME, baseName } from './sysmon'
 
 /** The character currently holding the incident, or the one that closed it. */
-export function handlerOf(i: Pick<Incident, 'stage' | 'decision'>): GlyphAgent {
+export function handlerOf(i: Pick<Incident, 'stage' | 'decision' | 'status'>): GlyphAgent {
   if (i.stage === 'human') return 'analyst'
   if (i.stage !== 'closed') return i.stage
-  if (i.decision === 'auto') return 'bouncer'
+  if (i.status === 'blocked') return 'bouncer'
   if (i.decision === 'human') return 'analyst'
   return 'gate'
 }
@@ -26,8 +26,15 @@ export function techniqueLabel(i: Pick<Incident, 'technique_name'>): string {
 
 export const ACTION: Record<ActionType, { label: string; icon: LucideIcon }> = {
   block_ip: { label: 'Block IP', icon: Ban },
-  rate_limit: { label: 'Rate limit', icon: Gauge },
-  disable_user: { label: 'Disable user', icon: UserX },
+  kill_process: { label: 'Kill process', icon: OctagonX },
+  isolate_host: { label: 'Isolate host', icon: Unplug },
+}
+
+/** "host {GUID}" -> "host" + the process it names, for display. */
+export function targetLabel(type: ActionType, target: string): string {
+  if (type !== 'kill_process') return target
+  const [host, guid] = target.split(' ')
+  return guid ? `${host} · ${guid}` : target
 }
 
 /** The gate's decision as a colour: green = Bouncer acted, amber = a human decides. */
@@ -37,51 +44,53 @@ export const DECISION_COLOR: Record<Decision, string> = {
   dismiss: 'var(--text-muted)',
 }
 
-export const FACTOR_LABEL: Record<keyof ConfidenceBreakdown, string> = {
+export const SIGNAL_LABEL: Record<SignalName, string> = {
   anomaly: 'Anomaly',
   mitre: 'MITRE match',
-  llm: 'LLM confidence',
+  llm: 'LLM verdict',
   history: 'History',
 }
 
-export const actorGlyph = (a: Actor): GlyphAgent => (a === 'system' ? 'gate' : a)
+const AGENTS = new Set(['watcher', 'detective', 'gate', 'bouncer'])
+
+/** Agents draw as themselves; the orchestrator as the gate; everyone else is a person. */
+export const actorGlyph = (a: Actor): GlyphAgent => (AGENTS.has(a) ? (a as GlyphAgent) : a === 'orchestrator' ? 'gate' : 'analyst')
 
 const EVENT_LABEL: Record<string, string> = {
-  alert_raised: 'Raised an alert',
+  queued: 'Queued',
+  alert_opened: 'Opened the alert',
   mitre_retrieved: 'Matched MITRE ATT&CK',
-  context_requested: 'Asked Watcher for context',
-  context_returned: 'Returned context',
+  retrieval_failed: 'MITRE lookup failed',
+  retrieval_skipped: 'Skipped MITRE lookup',
   verdict: 'Gave a verdict',
-  decision: 'Scored confidence',
-  approval_requested: 'Asked an analyst',
-  approved: 'Approved',
-  rejected: 'Rejected',
-  escalated: 'Escalated',
+  invalid_output: 'Unusable LLM reply',
+  llm_unavailable: 'LLM unavailable',
+  llm_failed: 'LLM failed',
+  routed_to_human: 'Handed to a person',
+  context_fetched: 'Fetched context',
+  context_invalid: 'Invalid context request',
+  context_refused: 'Refused context request',
+  gate_decision: 'Scored confidence',
+  action_planned: 'Planned an action',
+  no_action_planned: 'No action to plan',
   action_executed: 'Executed action',
+  action_refused: 'Refused action',
+  no_action: 'Nothing to execute',
+  dismissed: 'Dismissed',
+  awaiting_review: 'Asked an analyst',
+  reviewed: 'Reviewed',
+  run_failed: 'Run failed',
 }
 
-/** One readable line per audit entry, e.g. "Scored confidence · 92% → auto". */
+/** One readable line per audit entry: the event, then its result (or input). */
 export function describeAudit(e: AuditEntry): { title: string; detail?: string } {
-  const d = e.details
-  const title = EVENT_LABEL[e.event] ?? e.event
-  switch (e.event) {
-    case 'alert_raised':
-      return { title, detail: (d.rule_hits as string[] | undefined)?.join(', ') }
-    case 'mitre_retrieved':
-      return { title, detail: `${d.top} · ${formatPct(Number(d.similarity))}` }
-    case 'context_requested':
-      return { title, detail: String(d.query) }
-    case 'verdict':
-      return { title, detail: `${d.technique ?? 'no technique'} · ${d.malicious ? 'malicious' : 'benign'} · ${formatPct(Number(d.llm_confidence))}` }
-    case 'decision':
-      return { title, detail: `${formatPct(Number(d.confidence))} → ${d.decision}` }
-    case 'action_executed':
-      return { title, detail: `${ACTION[d.type as ActionType]?.label ?? d.type} ${d.target} · ${d.mode}` }
-    case 'approved':
-    case 'rejected':
-    case 'escalated':
-      return { title: `${d.analyst} ${title.toLowerCase()}`, detail: (d.comment as string | null) ?? undefined }
-    default:
-      return { title }
-  }
+  const title = e.event === 'reviewed' ? `${e.actor}: ${e.input_summary ?? 'reviewed'}` : (EVENT_LABEL[e.event] ?? e.event)
+  return { title, detail: (e.result ?? e.input_summary) || undefined }
+}
+
+/** One line for a related event or a process chain. */
+export function describeRelated(r: RelatedEvent): string {
+  if (r.kind === 'process_chain') return r.links.map((l) => baseName(l.image) || '?').join(' ← ') + (r.truncated ? ' ← …' : '')
+  const what = [baseName(r.process), r.target && `→ ${baseName(r.target)}`].filter(Boolean).join(' ')
+  return `${EVENT_NAME[r.event_id] ?? `Event ${r.event_id}`}: ${what}`
 }

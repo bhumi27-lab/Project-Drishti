@@ -15,7 +15,7 @@ export function useUpdateSettings() {
     onMutate: async (patch) => {
       await qc.cancelQueries({ queryKey: qk.settings })
       const prev = qc.getQueryData<Settings>(qk.settings)
-      if (prev) qc.setQueryData<Settings>(qk.settings, { ...prev, ...patch, simulator: { ...prev.simulator, ...patch.simulator } })
+      if (prev) qc.setQueryData<Settings>(qk.settings, { ...prev, ...patch })
       return { prev }
     },
     onError: (_err, _patch, ctx) => {

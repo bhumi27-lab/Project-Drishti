@@ -17,13 +17,13 @@ interface Step {
 function stepsOf(i: IncidentDetail): Step[] {
   const at = (actor: string, event: string) => i.audit.find((a) => a.actor === actor && a.event === event)?.created_at
   const steps: Step[] = [
-    { agent: 'watcher', label: 'Watcher', state: 'done', at: at('watcher', 'alert_raised') },
-    { agent: 'detective', label: 'Detective', state: i.verdict ? 'done' : 'current', at: at('detective', 'verdict') },
+    { agent: 'watcher', label: 'Watcher', state: 'done', at: at('watcher', 'alert_opened') },
+    { agent: 'detective', label: 'Detective', state: i.verdict ? 'done' : 'current', at: i.audit.findLast((a) => a.actor === 'detective' && a.event === 'verdict')?.created_at },
     {
       agent: 'gate',
       label: 'Gate',
       state: i.decision ? 'done' : 'upcoming',
-      at: at('gate', 'decision'),
+      at: at('gate', 'gate_decision'),
       note: i.confidence !== null ? formatPct(i.confidence) : undefined,
     },
   ]
@@ -34,7 +34,7 @@ function stepsOf(i: IncidentDetail): Step[] {
   if (i.decision === 'dismiss') {
     steps[2].note = `${steps[2].note} · dismissed`
   } else {
-    const act = i.actions[0]
+    const act = i.actions.find((a) => a.success)
     const stopped = i.status === 'rejected' || i.status === 'escalated'
     steps.push({ agent: 'bouncer', label: 'Bouncer', state: act ? 'done' : stopped ? 'skipped' : 'upcoming', at: act?.created_at })
   }

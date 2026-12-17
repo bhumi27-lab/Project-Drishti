@@ -5,6 +5,7 @@ import { SeverityDot } from '@/components/common/SeverityDot'
 import { StatusChip } from '@/components/common/StatusChip'
 import { formatPct, timeAgo } from '@/lib/format'
 import { HANDLER_LABEL, handlerOf, techniqueLabel } from '@/lib/incident'
+import { shortHost } from '@/lib/sysmon'
 import type { Incident } from '@/types'
 
 /** One incident in a list. `full` adds the summary and confidence (Investigations); compact is the Dashboard feed. */
@@ -24,7 +25,7 @@ export function IncidentRow({ incident: i, now, full = false }: { incident: Inci
           {full && <span className="ml-2 text-text-muted">{i.summary}</span>}
         </p>
         <p className="truncate font-mono text-xs text-text-muted">
-          {i.src_ip} · {i.id}
+          {shortHost(i.host)} · {i.id}
         </p>
       </div>
       <div className="flex items-center gap-3">

@@ -372,7 +372,7 @@ watcher ─► detective ─┬─► confidence_gate ─┬─► bouncer ─�
 | POST | `/api/v1/replay/scenario` | splice one recorded attack into the stream now (`{ scenario: "T1003.001" }`) |
 | WS | `/api/v1/ws/events` | live events `{type, data}`: `log`, `alert`, `stage_change` (`{incident_id, from, to, at, incident}`; `from` null when opened, `to` `closed` at the end, backwards for a context request), `approval_needed` and `incident_closed` (the incident) |
 
-The frontend `types/` must mirror these schemas exactly (types + mocks move to the new event format in Phase 7).
+The frontend `types/` mirror these schemas exactly (`domain.ts`, `api.ts`, `events.ts`; done in Phase 7 item 1). `Alert.incident_id` and the `/incidents` detail are what Phase 7 item 2 adds to the API.
 
 ### 7.6 Common event format
 
@@ -454,7 +454,7 @@ This gives 3 auto, 2 human and 1 dismiss: every route of the gate is shown by re
 - [x] Alerts, Investigation detail, Approvals, Logs, Settings pages
 - [x] Fake "live" updates via a mock event emitter
 
-> Phase 2 mocks still use the old ssh/web scenarios. They move to the Sysmon event format and the section 8 scenarios in Phase 7.
+> Phase 2 mocks used the old ssh/web scenarios; Phase 7 item 1 moved them to the Sysmon event format and the section 8 scenarios.
 
 ### Phase 3 — Backend foundation
 - [x] Docker Compose: PostgreSQL and ChromaDB (named volumes, healthchecks, ChromaDB on host port 8001 via `CHROMA_PORT`) start with `docker compose up -d`; Ollama is behind the `local-llm` profile (`docker compose --profile local-llm up -d`) because the LLM can also be Nemotron over the API; new variables in `.env.example` (`CHROMA_HOST`/`CHROMA_PORT`, `LLM_PROVIDER`, `OLLAMA_HOST`, `NVIDIA_API_KEY`). Start commands in `docs/DEMO.md`
@@ -503,7 +503,7 @@ This gives 3 auto, 2 human and 1 dismiss: every route of the gate is shown by re
 - [x] End-to-end test per scenario on replay data with the fake LLM: `tests/test_scenarios_e2e.py` (routes, scores, actions, stage events, then the analyst's decision to the end; what it takes for auto and dismiss; recorded MITRE matches checked against the live store when it runs). Result: all six go to a person on the default config (section 8, "Measured in Phase 6")
 
 ### Phase 7 — Connect frontend to backend
-- [ ] Update `types/` + `mocks/` to the Sysmon event format and the 6 section 8 scenarios (the only frontend change from the Sigma merge)
+- [x] Update `types/` + `mocks/` to the Sysmon event format and the 6 section 8 scenarios (the only frontend change from the Sigma merge): `types/` mirror the backend (`LogOut`, `AlertOut` + rule hits, `IncidentOut` with `host` and `reason`, `MitreMatch`, the verdict, `GateBreakdown`, process chains, `ActionOut` with `kill_process` / `isolate_host`, audit rows with input summary and result, `StageChange`, replay status). Mocks play the real recorded events: `scripts/export_mock_events.py` writes `mocks/data/sysmon.json` from `data/replay` (each scenario's alert events, a sample of the rest of the slice, the parent chain, 178 background events; messages from the backend's `describe_event`). `mocks/gate.ts` is the gate's `score()` (profiles, redistribution, disagreement guard, core-evidence fail-safe) and gives the measured Phase 6 scores exactly; T1003.001 (LLM 0.95) and T1033 (benign 0.90) use surer verdicts so the offline demo shows auto and dismiss, the rest go to a person as measured. Settings drop the old simulator (the replay card works offline too); Logs filter by event type
 - [ ] Replace mocks with API + WebSocket (keep mocks behind a `VITE_USE_MOCKS` flag for offline demos)
 - [ ] Live pipeline strip driven by real `stage_change` events
 - [ ] Approve/Reject from the UI resumes the graph
@@ -654,3 +654,4 @@ Larger local models · more knowledge sources (CVE, threat intel feeds) · advan
 | 2026-12-17 | 6 | Item 7: audit log on every step: each graph node writes an entry, copied to `audit_log` after every step with who (agent, analyst, orchestrator, operator), what, when, input summary and result, never twice; tested on every route (auto, dismiss, human, context loop, LLM down, refused action) against the graph's own history; 568 backend tests pass |
 | 2026-12-17 | 6 | Item 8: WebSocket stage events (`stage_change` with incident id, from and to, `approval_needed`, `incident_closed`) on every route (auto, dismiss, human, context loop, LLM down, refused action, automatic investigations) and over the real socket; thread-safe `EventHub`; 579 backend tests pass |
 | 2026-12-17 | 6 | Phase 6 done. End-to-end per scenario on replay data (real Watcher, Isolation Forest, queue, full graph, fake analyst): on the default config every scenario goes to a person (T1003.001 0.7947, T1033 0.46; not the auto / dismiss section 8 proposed); a surer verdict shows the auto path (host isolated, a second replay fully dropped) and the dismiss path; 594 backend tests pass |
+| 2026-12-17 | 7 | Item 1: frontend `types/` mirror the backend schemas; mocks replay the real Sysmon events of the 6 section 8 scenarios (`scripts/export_mock_events.py`), with the real gate formula (`mocks/gate.ts`, matches the Phase 6 scores); every page updated (host instead of IP, Sysmon log lines, gate breakdown with weights used and reason, process chains, new action types, audit summaries); frontend builds and lints; 594 backend tests pass |

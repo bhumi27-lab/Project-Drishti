@@ -10,7 +10,6 @@ import { AlertList } from '@/features/alerts/AlertList'
 import { useAlerts } from '@/features/alerts/hooks'
 import { useDebounced } from '@/hooks/useDebounced'
 import { useNow } from '@/hooks/useNow'
-import { USE_MOCKS } from '@/lib/constants'
 import { cn } from '@/lib/utils'
 import type { AlertStatus, Severity } from '@/types'
 
@@ -21,11 +20,11 @@ export default function Alerts() {
   const [params, setParams] = useSearchParams()
   const severity = (params.get('severity')?.split(',').filter(Boolean) ?? []) as Severity[]
   const status = (params.get('status') as StatusFilter | null) ?? 'all'
-  const [ip, setIp] = useState(params.get('ip') ?? '')
-  const debouncedIp = useDebounced(ip)
+  const [host, setHost] = useState(params.get('host') ?? '')
+  const debouncedHost = useDebounced(host)
   const now = useNow()
 
-  const { data, isError } = useAlerts({ severity, status: status === 'all' ? undefined : status, ip: debouncedIp || undefined })
+  const { data, isError } = useAlerts({ severity, status: status === 'all' ? undefined : status, host: debouncedHost || undefined })
 
   const update = (key: string, value: string) => {
     const next = new URLSearchParams(params)
@@ -68,12 +67,12 @@ export default function Alerts() {
         <div className="relative w-full sm:ml-auto sm:w-56">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-text-muted" />
           <Input
-            value={ip}
+            value={host}
             onChange={(e) => {
-              setIp(e.target.value)
-              update('ip', e.target.value)
+              setHost(e.target.value)
+              update('host', e.target.value)
             }}
-            placeholder={USE_MOCKS ? 'Source IP' : 'Host'}
+            placeholder="Host"
             className="h-9 pl-8 font-mono text-xs"
           />
         </div>

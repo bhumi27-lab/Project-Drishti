@@ -40,9 +40,7 @@ export default function Investigation() {
               <EvidencePanel alertId={inc.alert_id} related={inc.related_events} />
             </div>
             <div className="min-w-0 space-y-5">
-              {inc.confidence_breakdown && inc.confidence !== null && (
-                <ConfidencePanel breakdown={inc.confidence_breakdown} confidence={inc.confidence} decision={inc.decision} />
-              )}
+              {inc.confidence_breakdown && <ConfidencePanel breakdown={inc.confidence_breakdown} />}
               <ActionPanel incident={inc} />
               <AuditTrail entries={inc.audit} />
             </div>

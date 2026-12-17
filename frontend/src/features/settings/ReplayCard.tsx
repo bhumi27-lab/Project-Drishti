@@ -7,12 +7,13 @@ import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { api } from '@/lib/api'
 import { qk } from '@/lib/queryKeys'
+import type { ScenarioId } from '@/types'
 
-/** Live mode: replay a real recorded attack through the backend. Events stream into Logs and Alerts. */
+/** Replay a recorded attack (the mocks play the same events offline). Events stream into Logs and Alerts. */
 export function ReplayCard() {
   const { data: scenarios, isError } = useQuery({ queryKey: qk.replayScenarios, queryFn: () => api.replayScenarios() })
-  const [picked, setPicked] = useState<string | null>(null)
-  const run = useMutation({ mutationFn: (s: string) => api.runScenario(s) })
+  const [picked, setPicked] = useState<ScenarioId | null>(null)
+  const run = useMutation({ mutationFn: (s: ScenarioId) => api.runScenario(s) })
 
   const scenario = picked ?? scenarios?.[0]?.scenario ?? null
   const items = Object.fromEntries((scenarios ?? []).map((s) => [s.scenario, `${s.scenario} · ${s.name}`]))
@@ -21,7 +22,7 @@ export function ReplayCard() {
     <Panel title="Replay" agent="watcher">
       <p className="mb-1.5 text-xs text-text-muted">Scenario</p>
       <div className="flex gap-2">
-        <Select items={items} value={scenario} onValueChange={(v) => v && setPicked(v)}>
+        <Select items={items} value={scenario} onValueChange={(v) => v && setPicked(v as ScenarioId)}>
           <SelectTrigger className="h-9 min-w-0 flex-1">
             <SelectValue />
           </SelectTrigger>

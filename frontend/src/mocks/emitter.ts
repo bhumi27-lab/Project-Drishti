@@ -1,13 +1,13 @@
-// Mock of /api/v1/ws/events. Streams normal traffic and walks fresh incidents through
+// Mock of /api/v1/ws/events. Streams recorded background traffic and walks replayed scenarios through
 // the same pipeline steps as the seed, pausing between stages so the UI can be watched.
-import type { IncidentDetail, LiveEvent, ScenarioId, Stage } from '@/types'
+import type { IncidentDetail, LiveEvent, ReplayRun, ScenarioId, Stage } from '@/types'
 import { db } from './db'
-import { act, answerContext, askContext, conclude, raiseAlert, retrieve, route, score, storeLogs, toSummary } from './pipeline'
+import { act, conclude, decide, fetchContext, raiseAlert, retrieve, route, storeLogs, toSummary } from './pipeline'
 import { createRng } from './random'
-import { SCENARIOS, normalLog, type ScenarioRun, type Variant } from './scenarios'
+import { runScenario } from './scenarios'
+import { SCENARIO_IDS, backgroundLog } from './sysmon'
 
 type Listener = (e: LiveEvent) => void
-type Live = Exclude<ScenarioId, 'normal'>
 
 const listeners = new Set<Listener>()
 const rng = createRng(Date.now() >>> 0)
@@ -15,7 +15,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 let trafficTimer = 0
 let incidentTimer = 0
-let inFlight = false
+let inFlight = 0
+let runSeq = 0
 
 export function emit(e: LiveEvent) {
   for (const l of listeners) l(structuredClone(e))
@@ -30,10 +31,22 @@ export function subscribe(fn: Listener): () => void {
   }
 }
 
-/** Run one scenario now, regardless of the schedule (Settings → Run now). */
-export function inject(scenario: ScenarioId | 'mixed') {
-  const pick = pickScenario(scenario)
-  if (pick) void runIncident(...pick)
+/** POST /replay/scenario: play one recorded attack now. */
+export function inject(scenario: ScenarioId): ReplayRun {
+  const run = runScenario(scenario, Date.now())
+  void runIncident(scenario)
+  return {
+    run_id: `run-${++runSeq}`,
+    scenario,
+    name: run.name,
+    host: run.alertFields.host,
+    events: run.logs.length + run.other.length,
+    speed: 10,
+    duration_seconds: 4,
+    status: 'running',
+    played: 0,
+    dropped: 0,
+  }
 }
 
 function start() {
@@ -48,50 +61,37 @@ function stop() {
 
 function scheduleTraffic() {
   trafficTimer = window.setTimeout(() => {
-    if (db.settings.simulator.running) {
-      const [log] = storeLogs(db, [normalLog(rng, Date.now())])
-      emit({ type: 'log', data: log })
-    }
+    const [log] = storeLogs(db, [backgroundLog(rng, Date.now())])
+    emit({ type: 'log', data: log })
     scheduleTraffic()
   }, rng.int(700, 1800))
 }
 
 function nextIncident() {
-  const pick = db.settings.simulator.running && !inFlight ? pickScenario(db.settings.simulator.scenario) : null
-  if (pick) void runIncident(...pick)
+  if (inFlight === 0) void runIncident(rng.pick(SCENARIO_IDS))
   incidentTimer = window.setTimeout(nextIncident, rng.int(18_000, 30_000))
 }
 
-function pickScenario(s: ScenarioId | 'mixed'): [Live, Variant | undefined] | null {
-  if (s === 'normal') return null
-  const live: Live =
-    s === 'mixed'
-      ? rng.pick<Live>(['ssh_bruteforce', 'ssh_bruteforce', 'ssh_bruteforce', 'port_scan', 'port_scan', 'sql_injection', 'sql_injection', 'odd_login', 'unknown'])
-      : s
-  const variant: Variant | undefined =
-    live === 'sql_injection' ? rng.pick<Variant>(['loud', 'loud', 'quiet']) : live === 'unknown' ? rng.pick<Variant>(['escalate', 'benign']) : live === 'odd_login' ? 'priya' : undefined
-  return [live, variant]
-}
-
-const summary = toSummary
-
 function moved(inc: IncidentDetail, from: Stage | null) {
-  emit({ type: 'stage_change', data: { incident: summary(inc), from, to: inc.stage } })
+  emit({ type: 'stage_change', data: { incident_id: inc.id, from, to: inc.stage, at: new Date().toISOString(), incident: toSummary(inc) } })
 }
 
-async function runIncident(scenario: Live, variant?: Variant) {
-  inFlight = true
+async function runIncident(scenario: ScenarioId) {
+  inFlight++
   try {
-    // The attack happened over the last minute or so; Watcher has just seen enough of it.
-    const quick = scenario === 'odd_login' || scenario === 'unknown'
-    const run: ScenarioRun = SCENARIOS[scenario].run(rng, Date.now() - (quick ? 20_000 : 100_000), variant)
-    const logs = storeLogs(db, run.logs)
-    for (const l of logs.slice(-40)) {
+    // The attack plays now (compressed); the Watcher merges its hits into one alert.
+    const run = runScenario(scenario, Date.now())
+    const all = [...run.other, ...run.logs].sort((a, b) => a.timestamp.localeCompare(b.timestamp))
+    const stored = storeLogs(db, all)
+    for (const l of stored) {
       emit({ type: 'log', data: l })
-      await sleep(40)
+      await sleep(60)
     }
+    const logs = stored.filter((l) => run.logs.some((d) => d.timestamp === l.timestamp && d.message === l.message))
 
-    const inc = raiseAlert(db, scenario, run, logs, Date.now())
+    await sleep(1500) // the queue waits for the alert to go quiet
+    const inc = raiseAlert(db, run, logs, Date.now())
+    for (const l of logs) emit({ type: 'log', data: l }) // now carrying the alert id
     emit({ type: 'alert', data: inc.alert })
     moved(inc, null)
 
@@ -99,32 +99,33 @@ async function runIncident(scenario: Live, variant?: Variant) {
     retrieve(db, inc, run, Date.now())
     moved(inc, 'watcher')
 
-    for (const c of run.context) {
+    if (run.context) {
       await sleep(1300)
-      askContext(db, inc, c, Date.now())
+      fetchContext(db, inc, run.context, Date.now())
       moved(inc, 'detective')
       await sleep(1300)
-      answerContext(db, inc, c, Date.now())
+      inc.stage = 'detective'
       moved(inc, 'watcher')
     }
 
     await sleep(2400)
     conclude(db, inc, run, Date.now())
-    await sleep(700)
-    score(db, inc, run, Date.now())
+    await sleep(500)
+    decide(db, inc, run, Date.now())
     moved(inc, 'detective')
 
     await sleep(1300)
     route(db, inc, Date.now())
     moved(inc, 'gate')
-    if (inc.decision === 'human') emit({ type: 'approval_needed', data: summary(inc) })
-    if (inc.decision === 'dismiss') emit({ type: 'incident_closed', data: summary(inc) })
+    if (inc.decision === 'human') emit({ type: 'approval_needed', data: toSummary(inc) })
+    if (inc.decision === 'dismiss') emit({ type: 'incident_closed', data: toSummary(inc) })
     if (inc.decision === 'auto') {
       await sleep(1100)
       act(db, inc, Date.now())
-      emit({ type: 'incident_closed', data: summary(inc) })
+      moved(inc, 'bouncer')
+      emit({ type: 'incident_closed', data: toSummary(inc) })
     }
   } finally {
-    inFlight = false
+    inFlight--
   }
 }

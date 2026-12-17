@@ -64,7 +64,7 @@ export function Topbar() {
 
       <div className="ml-auto flex items-center gap-3">
         {settings && <ModeChip mode={settings.mitigation_mode} />}
-        <LiveIndicator live={connected && (settings?.simulator.running ?? false)} />
+        <LiveIndicator live={connected} />
       </div>
     </header>
   )

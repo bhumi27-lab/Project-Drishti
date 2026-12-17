@@ -1,12 +1,13 @@
 import { AgentGlyph } from '@/components/agents/AgentGlyph'
 import { Panel } from '@/components/common/Panel'
 import { shortDateTime } from '@/lib/format'
-import { ACTION } from '@/lib/incident'
+import { ACTION, targetLabel } from '@/lib/incident'
+import { cn } from '@/lib/utils'
 import type { IncidentDetail } from '@/types'
 
-/** What the Bouncer did, or what it wants to do. */
+/** What the Bouncer did (or refused), or what it wants to do. */
 export function ActionPanel({ incident: i }: { incident: IncidentDetail }) {
-  const done = i.actions[0]
+  const done = i.actions[i.actions.length - 1]
   const shown = done ?? i.proposed_action
   if (!shown) {
     return (
@@ -16,22 +17,26 @@ export function ActionPanel({ incident: i }: { incident: IncidentDetail }) {
     )
   }
   const { label, icon: Icon } = ACTION[shown.type]
+  const refused = done && !done.success
+  const aside = done ? (refused ? 'refused' : done.mode) : i.status === 'open' ? 'suggested' : 'not taken'
 
   return (
-    <Panel title="Action" agent="bouncer" aside={done ? (done.mode === 'simulated' ? 'simulated' : 'real') : i.status === 'open' ? 'suggested' : 'not taken'}>
+    <Panel title="Action" agent="bouncer" aside={aside}>
       <div className="flex items-center gap-3">
-        <span className={`grid size-10 place-items-center rounded-xl ${done ? 'bg-threat/10 text-threat' : 'bg-surface text-text-muted'}`}>
+        <span className={cn('grid size-10 place-items-center rounded-xl', done && !refused ? 'bg-threat/10 text-threat' : 'bg-surface text-text-muted')}>
           <Icon className="size-5" />
         </span>
         <div className="min-w-0">
           <p className="text-sm text-text">{label}</p>
-          <p className="truncate font-mono text-xs text-text-muted">{shown.target}</p>
+          <p className="truncate font-mono text-xs text-text-muted" title={shown.target}>
+            {targetLabel(shown.type, shown.target)}
+          </p>
         </div>
       </div>
       {done && (
         <p className="mt-4 flex items-center gap-2 text-xs text-text-muted">
           <AgentGlyph agent={done.executed_by === 'analyst' ? 'analyst' : 'bouncer'} className="size-4" />
-          {done.executed_by === 'analyst' ? 'After analyst approval' : 'Autonomous'} · {shortDateTime(done.created_at)}
+          {refused ? done.detail : done.executed_by === 'analyst' ? 'After analyst approval' : 'Autonomous'} · {shortDateTime(done.created_at)}
         </p>
       )}
     </Panel>

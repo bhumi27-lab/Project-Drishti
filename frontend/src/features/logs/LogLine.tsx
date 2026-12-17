@@ -1,9 +1,8 @@
 import { useState } from 'react'
 import { clockTime } from '@/lib/format'
+import { EVENT_NAME, eventTag } from '@/lib/sysmon'
 import { cn } from '@/lib/utils'
 import type { Log } from '@/types'
-
-const SOURCE: Record<Log['source'], string> = { ssh: 'SSH', web: 'WEB', firewall: 'FW', system: 'SYS' }
 
 function highlight(text: string, needle: string) {
   if (!needle) return text
@@ -18,7 +17,7 @@ function highlight(text: string, needle: string) {
   )
 }
 
-/** One raw log line. Lines that belong to an alert carry a coral marker. Click to see parsed fields. */
+/** One Sysmon event as a line. Lines that belong to an alert carry a coral marker. Click to see its fields. */
 export function LogLine({ log, needle, fresh = false }: { log: Log; needle: string; fresh?: boolean }) {
   const [open, setOpen] = useState(false)
   const flagged = log.alert_id !== null
@@ -32,12 +31,14 @@ export function LogLine({ log, needle, fresh = false }: { log: Log; needle: stri
         className="grid w-full grid-cols-[auto_auto_1fr] items-baseline gap-3 px-4 py-1.5 text-left font-mono text-[11px] leading-relaxed hover:bg-card/70"
       >
         <span className="text-text-muted tabular-nums">{clockTime(log.timestamp)}</span>
-        <span className={cn('w-7', flagged ? 'text-threat' : 'text-text-muted')}>{SOURCE[log.source]}</span>
-        <span className={cn('min-w-0 text-text/85', open ? 'break-all whitespace-pre-wrap' : 'truncate')}>{highlight(log.raw, needle)}</span>
+        <span className={cn('w-8', flagged ? 'text-threat' : 'text-text-muted')} title={EVENT_NAME[log.event_id]}>
+          {eventTag(log.event_id)}
+        </span>
+        <span className={cn('min-w-0 text-text/85', open ? 'break-all whitespace-pre-wrap' : 'truncate')}>{highlight(log.message, needle)}</span>
       </button>
       {open && (
         <dl className="mx-4 mb-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5 rounded-lg bg-surface/70 px-3 py-2 font-mono text-[11px]">
-          {Object.entries({ id: log.id, alert: log.alert_id ?? '–', src_ip: log.src_ip, dst_ip: log.dst_ip ?? '–', user: log.user ?? '–', event: log.event_type, ...log.parsed }).map(([k, v]) => (
+          {Object.entries({ id: log.id, alert: log.alert_id ?? '–', host: log.host, event: `${log.event_id} ${EVENT_NAME[log.event_id] ?? ''}`, ...log.parsed }).map(([k, v]) => (
             <div key={k} className="contents">
               <dt className="text-text-muted">{k}</dt>
               <dd className="truncate text-text">{String(v)}</dd>

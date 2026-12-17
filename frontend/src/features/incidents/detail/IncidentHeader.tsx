@@ -20,8 +20,9 @@ export function IncidentHeader({ incident: i }: { incident: IncidentDetail }) {
           <StatusChip status={i.status} stage={i.stage} />
         </div>
         <p className="mt-1.5 text-sm text-text-muted">{i.summary}</p>
+        {pending && i.reason && <p className="mt-1 text-xs text-warning">{i.reason}</p>}
         <p className="mt-1 font-mono text-xs text-text-muted">
-          {i.src_ip} · {i.alert_id} · {shortDateTime(i.created_at)}
+          {i.host} · {i.alert_id} · {shortDateTime(i.created_at)}
         </p>
         {pending && <ApprovalActions incidentId={i.id} className="mt-4" />}
       </div>

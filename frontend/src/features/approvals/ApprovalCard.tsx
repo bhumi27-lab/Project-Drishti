@@ -5,8 +5,9 @@ import { ConfidenceRing } from '@/components/agents/ConfidenceRing'
 import { SeverityDot } from '@/components/common/SeverityDot'
 import { api } from '@/lib/api'
 import { formatPct, timeAgo } from '@/lib/format'
-import { ACTION, techniqueLabel } from '@/lib/incident'
+import { ACTION, targetLabel, techniqueLabel } from '@/lib/incident'
 import { qk } from '@/lib/queryKeys'
+import { shortHost } from '@/lib/sysmon'
 import type { Incident } from '@/types'
 import { ApprovalActions } from './ApprovalActions'
 
@@ -27,8 +28,9 @@ export function ApprovalCard({ incident: i, now }: { incident: Incident; now: nu
             {i.technique_id && <span className="font-mono text-xs text-threat">{i.technique_id}</span>}
           </div>
           <p className="mt-1 text-sm text-text-muted">{i.summary}</p>
+          {i.reason && <p className="mt-1 text-xs text-warning">{i.reason}</p>}
           <p className="mt-1 font-mono text-xs text-text-muted">
-            {i.src_ip} · {i.id} · {timeAgo(i.created_at, now)}
+            {shortHost(i.host)} · {i.id} · {timeAgo(i.created_at, now)}
           </p>
         </div>
         {i.confidence !== null && (
@@ -39,13 +41,13 @@ export function ApprovalCard({ incident: i, now }: { incident: Incident; now: nu
         )}
       </header>
 
-      {detail.data?.verdict && <p className="line-clamp-2 border-l-2 border-border pl-3 text-sm text-text-muted">{detail.data.verdict.reasoning}</p>}
+      {detail.data?.verdict?.reasoning && <p className="line-clamp-2 border-l-2 border-border pl-3 text-sm text-text-muted">{detail.data.verdict.reasoning}</p>}
 
       {action && (
         <div className="flex items-center gap-3 rounded-xl bg-surface/70 px-3 py-2.5 text-sm">
           {ActionIcon && <ActionIcon className="size-4 text-primary" />}
           <span className="text-text">{ACTION[action.type].label}</span>
-          <span className="truncate font-mono text-xs text-text-muted">{action.target}</span>
+          <span className="truncate font-mono text-xs text-text-muted">{targetLabel(action.type, action.target)}</span>
         </div>
       )}
 

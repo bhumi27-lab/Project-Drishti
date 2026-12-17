@@ -1,9 +1,9 @@
-// The only data entry point for the UI. Mock store by default; with VITE_USE_MOCKS=false only
-// logs, alerts and the replay calls go to the real /api/v1. Everything else stays on mocks.
+// The only data entry point for the UI. Mock store by default; with VITE_USE_MOCKS=false logs, alerts
+// and the replay calls go to the real /api/v1. Everything else stays on mocks until Phase 7 item 2.
 import type {
-  Alert, AlertQuery, ApiAlert, ApiLog, ApprovalRequest, IncidentQuery, Log, LogQuery, Page, ReplayRun, ReplayScenario, ScenarioId, Settings,
+  Alert, AlertQuery, ApprovalRequest, IncidentQuery, Log, LogQuery, Page, ReplayRun, ReplayScenario, ReplayStatus, ScenarioId, Settings,
 } from '@/types'
-import { fromApiAlert, fromApiLog } from './adapters'
+import { withIncident } from './adapters'
 import { API_BASE, USE_MOCKS } from './constants'
 
 type Store = typeof import('@/mocks/store')
@@ -36,27 +36,16 @@ async function mock<T>(fn: (store: Store) => T): Promise<T> {
 
 const post = (body: unknown, method = 'POST'): RequestInit => ({ method, body: JSON.stringify(body) })
 
-/** Live logs. Sysmon events are all source "system", so any other source filter matches nothing. */
-async function liveLogs(q: LogQuery): Promise<Page<Log>> {
-  if (q.source && q.source !== 'system') return { items: [], total: 0 }
-  const page = await http<Page<ApiLog>>(`/logs${qs({ q: q.q, alert_id: q.alert_id, limit: q.limit })}`)
-  return { items: page.items.map(fromApiLog), total: page.total }
-}
-
-/** Live alerts. The page's "ip" filter is a host name here. */
-async function liveAlerts(q: AlertQuery): Promise<Alert[]> {
-  const rows = await http<ApiAlert[]>(`/alerts${qs({ severity: q.severity, status: q.status, host: q.ip })}`)
-  return rows.map(fromApiAlert)
-}
-
 export const api = {
   // Live when VITE_USE_MOCKS=false:
-  logs: (q: LogQuery = {}) => (USE_MOCKS ? mock((s) => s.listLogs(q)) : liveLogs(q)),
-  alerts: (q: AlertQuery = {}) => (USE_MOCKS ? mock((s) => s.listAlerts(q)) : liveAlerts(q)),
-  replayScenarios: () => http<ReplayScenario[]>('/replay/scenarios'),
-  runScenario: (scenario: string) => http<ReplayRun>('/replay/scenario', post({ scenario })),
+  logs: (q: LogQuery = {}) => (USE_MOCKS ? mock((s) => s.listLogs(q)) : http<Page<Log>>(`/logs${qs(q)}`)),
+  alerts: (q: AlertQuery = {}) =>
+    USE_MOCKS ? mock((s) => s.listAlerts(q)) : http<Alert[]>(`/alerts${qs(q)}`).then((rows) => rows.map(withIncident)),
+  replayScenarios: () => (USE_MOCKS ? mock((s) => s.listScenarios()) : http<ReplayScenario[]>('/replay/scenarios')),
+  runScenario: (scenario: ScenarioId) => (USE_MOCKS ? mock((s) => s.runScenario(scenario)) : http<ReplayRun>('/replay/scenario', post({ scenario }))),
+  replayStatus: () => (USE_MOCKS ? mock((s) => s.replayStatus()) : http<ReplayStatus>('/replay/status')),
 
-  // Always mocks for now (Phase 4+ moves them to the backend one by one):
+  // Always mocks for now (Phase 7 item 2 moves them to the backend):
   incidents: (q: IncidentQuery = {}) => mock((s) => s.listIncidents(q)),
   incident: (id: string) => mock((s) => s.getIncident(id)),
   approvals: () => mock((s) => s.listApprovals()),
@@ -65,5 +54,4 @@ export const api = {
   stats: () => mock((s) => s.getStats()),
   settings: () => mock((s) => s.getSettings()),
   updateSettings: (patch: Partial<Settings>) => mock((s) => s.updateSettings(patch)),
-  injectScenario: (scenario: ScenarioId | 'mixed') => mock((s) => s.injectScenario(scenario)),
 }

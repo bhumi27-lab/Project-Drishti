@@ -1,10 +1,8 @@
 import { EmptyState } from '@/components/common/EmptyState'
 import { PageShell } from '@/components/layout/PageShell'
-import { USE_MOCKS } from '@/lib/constants'
 import { ReplayCard } from '@/features/settings/ReplayCard'
 import { useSettings } from '@/features/settings/hooks'
 import { ModeCard } from '@/features/settings/ModeCard'
-import { SimulatorCard } from '@/features/settings/SimulatorCard'
 import { ThresholdCard } from '@/features/settings/ThresholdCard'
 
 export default function Settings() {
@@ -24,7 +22,7 @@ export default function Settings() {
           <ThresholdCard value={data.confidence_threshold} />
           <div className="space-y-5">
             <ModeCard mode={data.mitigation_mode} />
-            {USE_MOCKS ? <SimulatorCard simulator={data.simulator} /> : <ReplayCard />}
+            <ReplayCard />
           </div>
         </div>
       )}

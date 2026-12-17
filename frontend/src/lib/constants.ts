@@ -1,7 +1,8 @@
-import type { AgentId, Settings } from '@/types'
+import type { AgentId } from '@/types'
 
+/** The gate's defaults (backend/app/core/config.py); the live value comes from Settings. */
 export const CONFIDENCE_THRESHOLD = 0.8
-/** Below this, a non-malicious verdict is dismissed instead of sent to a human. */
+/** Below this, a benign verdict is dismissed instead of sent to a human. */
 export const DISMISS_BELOW = 0.4
 
 export const STAGES: { id: AgentId; label: string; verb: string }[] = [
@@ -11,19 +12,9 @@ export const STAGES: { id: AgentId; label: string; verb: string }[] = [
   { id: 'bouncer', label: 'Bouncer', verb: 'DEFEND' },
 ]
 
-export const SCENARIO_LABEL: Record<Settings['simulator']['scenario'], string> = {
-  mixed: 'Mixed traffic',
-  ssh_bruteforce: 'SSH brute force',
-  port_scan: 'Port scan',
-  sql_injection: 'SQL injection',
-  odd_login: '3 AM login',
-  unknown: 'Unknown behaviour',
-  normal: 'Normal only',
-}
-
 export const API_BASE = import.meta.env.VITE_API_URL ?? 'http://localhost:8000'
 /**
  * Default true: everything runs on mocks. Set VITE_USE_MOCKS=false and ONLY Logs, Alerts and the
- * Settings "Run scenario" button use the real API and WebSocket; every other page stays on mocks.
+ * Settings replay use the real API and WebSocket; every other page stays on mocks for now.
  */
 export const USE_MOCKS = import.meta.env.VITE_USE_MOCKS !== 'false'

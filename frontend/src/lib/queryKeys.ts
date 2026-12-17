@@ -11,4 +11,5 @@ export const qk = {
   actions: ['actions'] as const,
   settings: ['settings'] as const,
   replayScenarios: ['replay-scenarios'] as const,
+  replayStatus: ['replay-status'] as const,
 }

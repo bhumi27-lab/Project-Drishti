@@ -2,8 +2,8 @@ import { ArrowRight } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { Meter } from '@/components/common/Meter'
 import { SeverityDot } from '@/components/common/SeverityDot'
-import { USE_MOCKS } from '@/lib/constants'
 import { timeAgo } from '@/lib/format'
+import { shortHost } from '@/lib/sysmon'
 import { cn } from '@/lib/utils'
 import type { Alert, AlertStatus } from '@/types'
 
@@ -25,7 +25,7 @@ export function AlertList({ alerts, now }: { alerts: Alert[]; now: number }) {
       <table className="w-full text-sm">
         <thead className="hidden border-b border-border/60 text-left text-xs text-text-muted md:table-header-group">
           <tr>
-            <th className="py-3 pr-3 pl-5 font-normal">{USE_MOCKS ? 'Source IP' : 'Host'}</th>
+            <th className="py-3 pr-3 pl-5 font-normal">Host</th>
             <th className="px-3 font-normal">Rules</th>
             <th className="w-36 px-3 font-normal">Anomaly</th>
             <th className="px-3 font-normal">Status</th>
@@ -45,17 +45,17 @@ export function AlertList({ alerts, now }: { alerts: Alert[]; now: number }) {
                 <span className="flex items-center gap-3">
                   <SeverityDot severity={a.severity} />
                   <span className="hidden md:block">
-                    <span className="block font-mono text-xs text-text">{a.src_ip}</span>
+                    <span className="block font-mono text-xs text-text" title={a.host}>{shortHost(a.host)}</span>
                     <span className="block text-[11px] text-text-muted">
-                      {a.technique_id ?? a.source} · {shortId(a.id)}
+                      {a.technique_id ?? a.correlation_key} · {shortId(a.id)}
                     </span>
                   </span>
                 </span>
               </td>
               <td className="min-w-0 md:px-3">
-                <span className="block font-mono text-xs text-text md:hidden">{a.src_ip}</span>
+                <span className="block font-mono text-xs text-text md:hidden">{shortHost(a.host)}</span>
                 <span className="block truncate text-xs text-text-muted md:text-sm md:text-text">
-                  {a.rule_hits.join(' · ')}
+                  {(a.rule_hits.length ? a.rule_hits.map((h) => h.title) : [a.rule_title]).join(' · ')}
                   {a.detection === 'fallback' && (
                     <span className="ml-2 rounded-full border border-border px-1.5 py-px align-middle text-[10px] text-text-muted">fallback</span>
                   )}

@@ -1,26 +1,33 @@
 // In-memory backend (request/response half). Only lib/api.ts should import this.
 import type {
-  Action, Alert, AlertQuery, ApprovalRequest, Incident, IncidentDetail, IncidentQuery, Log, LogQuery, Page, ScenarioId, Settings, Stats,
+  Action, Alert, AlertQuery, ApprovalRequest, Incident, IncidentDetail, IncidentQuery, Log, LogQuery, Page, ReplayRun, ReplayScenario, ReplayStatus,
+  ScenarioId, Settings, Stats,
 } from '@/types'
 import { db } from './db'
 import { emit, inject } from './emitter'
 import { resolve, toSummary } from './pipeline'
+import { SCENARIO_IDS, scenarioData } from './sysmon'
 
 const HOUR = 3_600_000
 
 const byNewest = <T extends { created_at: string }>(a: T, b: T) => b.created_at.localeCompare(a.created_at)
 
-export function listLogs({ q, source, alert_id, limit = 200 }: LogQuery = {}): Page<Log> {
+export function listLogs({ q, host, event_id, scenario, alert_id, limit = 200 }: LogQuery = {}): Page<Log> {
   const needle = q?.trim().toLowerCase()
   const items = db.logs.filter(
-    (l) => (!source || l.source === source) && (!alert_id || l.alert_id === alert_id) && (!needle || l.raw.toLowerCase().includes(needle)),
+    (l) =>
+      (!host || l.host.toLowerCase().includes(host.toLowerCase())) &&
+      (event_id === undefined || l.event_id === event_id) &&
+      (!scenario || l.scenario === scenario) &&
+      (!alert_id || l.alert_id === alert_id) &&
+      (!needle || l.message.toLowerCase().includes(needle) || (l.command_line ?? '').toLowerCase().includes(needle)),
   )
   return { items: items.slice(0, limit), total: items.length }
 }
 
-export function listAlerts({ severity, status, ip }: AlertQuery = {}): Alert[] {
+export function listAlerts({ severity, status, host }: AlertQuery = {}): Alert[] {
   return db.alerts
-    .filter((a) => (!severity?.length || severity.includes(a.severity)) && (!status || a.status === status) && (!ip || a.src_ip.includes(ip.trim())))
+    .filter((a) => (!severity?.length || severity.includes(a.severity)) && (!status || a.status === status) && (!host || a.host.includes(host.trim().toLowerCase())))
     .sort(byNewest)
 }
 
@@ -34,15 +41,18 @@ export function getIncident(id: string): IncidentDetail {
   return inc
 }
 
+/** GET /approvals: waiting for a person, oldest first (they have waited longest). */
 export function listApprovals(): Incident[] {
-  return db.incidents.filter((i) => i.stage === 'human' && i.status === 'open').sort(byNewest).map(toSummary)
+  return db.incidents.filter((i) => i.stage === 'human' && i.status === 'open').sort((a, b) => -byNewest(a, b)).map(toSummary)
 }
 
-export function decide(id: string, { decision, comment }: ApprovalRequest): Incident {
+export function decide(id: string, { decision, comment, analyst }: ApprovalRequest): Incident {
   const inc = getIncident(id)
-  if (inc.stage !== 'human') throw new Error(`Incident ${id} is not awaiting approval`)
+  if (inc.stage !== 'human') throw new Error(`409 incident ${id} is not waiting for a review`)
   const outcome = ({ approve: 'approved', reject: 'rejected', escalate: 'escalated' } as const)[decision]
-  resolve(db, inc, outcome, 'You', comment ?? null, Date.now())
+  resolve(db, inc, outcome, analyst ?? 'analyst', comment ?? null, Date.now())
+  const now = new Date().toISOString()
+  emit({ type: 'stage_change', data: { incident_id: inc.id, from: 'human', to: 'closed', at: now, incident: toSummary(inc) } })
   emit({ type: 'incident_closed', data: toSummary(inc) })
   return toSummary(inc)
 }
@@ -86,12 +96,45 @@ export function getSettings(): Settings {
 }
 
 export function updateSettings(patch: Partial<Settings>): Settings {
-  db.settings = { ...db.settings, ...patch, simulator: { ...db.settings.simulator, ...patch.simulator } }
+  db.settings = { ...db.settings, ...patch }
   return db.settings
 }
 
-/** POST /simulator/inject: run one scenario through the pipeline now. */
-export function injectScenario(scenario: ScenarioId | 'mixed'): { ok: true } {
-  inject(scenario)
-  return { ok: true }
+export function listScenarios(): ReplayScenario[] {
+  return SCENARIO_IDS.map((scenario) => {
+    const d = scenarioData(scenario)
+    return {
+      scenario,
+      name: d.name,
+      events: d.events.length + d.other.length,
+      host: d.alert.host,
+      anchor: d.alert.detection,
+      expected_route: d.expected_route,
+    }
+  })
+}
+
+/** POST /replay/scenario: play one recorded attack through the pipeline now. */
+export function runScenario(scenario: ScenarioId): ReplayRun {
+  return inject(scenario)
+}
+
+/** GET /replay/status: the mock streams background traffic the whole time. */
+export function replayStatus(): ReplayStatus {
+  return {
+    running: true,
+    state: 'running',
+    speed: 10,
+    attack_every_slices: 3,
+    scenarios: SCENARIO_IDS,
+    started_at: null,
+    slices_played: 0,
+    attacks_played: db.incidents.length,
+    events_played: db.logs.length,
+    events_dropped: 0,
+    current: 'background',
+    last_attack: null,
+    error: null,
+    single_runs_active: 0,
+  }
 }
