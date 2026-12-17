@@ -82,6 +82,7 @@ class Detection:
     rule_id: str | None = None  # Sigma rule UUID
     techniques: tuple[str, ...] = ()  # every ATT&CK technique the rule's tags name
     tactics: tuple[str, ...] = ()
+    status: str | None = None  # the Sigma rule's own status, e.g. "deprecated"; None for a fallback check
 
     def rule_hit(self) -> dict:
         """This detection as an ``alerts.rule_hits`` entry (one hit so far)."""
@@ -90,6 +91,7 @@ class Detection:
             "rule_file": self.rule_file,
             "title": self.rule_title,
             "level": self.severity,
+            "status": self.status,
             "detection": self.detection,
             "techniques": list(self.techniques),
             "tactics": list(self.tactics),
@@ -176,6 +178,7 @@ class WatcherLite:
                     rule_id=hit.rule_id if hit.rule_id != "N/A" else None,
                     techniques=hit.techniques,
                     tactics=hit.tactics,
+                    status=hit.status,
                 )
             )
         for technique in self._fallback:

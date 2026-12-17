@@ -43,9 +43,13 @@ class Settings(BaseSettings):
 
     # Confidence Gate (docs/PROJECT_PLAN.md 7.4). Weights and level scores are JSON in .env, e.g.
     # GATE_WEIGHTS_DEFAULT={"anomaly":0.3,"mitre":0.3,"llm":0.3,"history":0.1}; weights must sum to 1.
+    # One weight profile per kind of detection; initial values, Phase 8 calibrates them.
     CONFIDENCE_THRESHOLD: Annotated[float, Field(ge=0, le=1)] = 0.80  # at or above, and malicious: act alone
     DISMISS_THRESHOLD: Annotated[float, Field(ge=0, le=1)] = 0.40  # below, and benign: dismiss
     GATE_WEIGHTS_DEFAULT: GateWeights = GateWeights(anomaly=0.30, mitre=0.30, llm=0.30, history=0.10)
+    GATE_WEIGHTS_SIGMA_PRECISE: GateWeights = GateWeights(anomaly=0.20, mitre=0.40, llm=0.30, history=0.10)
+    GATE_WEIGHTS_IFOREST_ONLY: GateWeights = GateWeights(anomaly=0.35, mitre=0.15, llm=0.40, history=0.10)
+    GATE_MAX_DISAGREEMENT: Annotated[float, Field(ge=0, le=1)] = 0.50  # two signals further apart than this: a person decides
     GATE_SIGMA_LEVELS: SigmaLevelScores = SigmaLevelScores()
 
     @model_validator(mode="after")

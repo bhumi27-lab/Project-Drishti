@@ -30,6 +30,7 @@ class RuleHit:
     level: str  # informational / low / medium / high / critical
     techniques: tuple[str, ...]  # ATT&CK technique ids in the order the rule lists them, e.g. ("T1003.001",)
     tactics: tuple[str, ...]
+    status: str | None = None  # stable / test / experimental / deprecated / unsupported; None if the rule has none
 
 def categorize_mitre_tags(tags):
     """
@@ -151,6 +152,7 @@ class SigmaScanEngine:
                         "title": sigma_rule.title,
                         "id": str(sigma_rule.id) if sigma_rule.id else "N/A",
                         "level": str(sigma_rule.level),
+                        "status": str(sigma_rule.status).lower() if sigma_rule.status else None,
                         "attack_tactics": tactics,
                         "attack_techniques": techniques,
                         "attack_software": software,
@@ -186,6 +188,7 @@ class SigmaScanEngine:
                         level=str(item["level"]).lower(),
                         techniques=tuple(item.get("technique_order", item["attack_techniques"])),
                         tactics=tuple(sorted(item["attack_tactics"])),
+                        status=item.get("status"),
                     )
                 )
         return hits

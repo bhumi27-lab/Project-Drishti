@@ -18,6 +18,7 @@ class RuleHitOut(BaseModel):
     rule_file: str | None  # e.g. "t1003_lsass_comsvcs.yml"; None for a fallback check
     title: str
     level: str  # the rule's level: low / medium / high / critical
+    status: str | None = None  # the Sigma rule's status, e.g. "test" or "deprecated"; None if unknown (fallback checks, older alerts)
     detection: Literal["sigma", "fallback"]
     techniques: list[str]  # ATT&CK technique ids from the rule's tags, in the rule's order
     tactics: list[str]

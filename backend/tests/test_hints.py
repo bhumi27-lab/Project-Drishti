@@ -35,7 +35,7 @@ FALLBACK = Detection(
 def test_a_first_hit_becomes_one_entry() -> None:
     assert merge_rule_hit([], SIGMA) == [
         {"rule_id": SIGMA.rule_id, "rule_file": "t1003_lsass_comsvcs.yml", "title": "Lsass Memory Dump via Comsvcs DLL",
-         "level": "high", "detection": "sigma", "techniques": ["T1003.001"], "tactics": ["credential-access"], "hits": 1}
+         "level": "high", "status": None, "detection": "sigma", "techniques": ["T1003.001"], "tactics": ["credential-access"], "hits": 1}
     ]
 
 

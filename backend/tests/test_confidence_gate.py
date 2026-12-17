@@ -1,18 +1,20 @@
-"""Confidence Gate: the four signals, the weighted score, the routes, config, and the host-history lookup."""
+"""Confidence Gate: the four signals, the weighted score, the dynamic rules, the routes, config, and the host-history lookup."""
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from itertools import combinations
 
 import pytest
 from pydantic import ValidationError
 
-from app.agents.confidence_gate import decide, llm_signal, score
+from app.agents.confidence_gate import decide, llm_signal, profile_of, score, weights_used
 from app.core.config import Settings
 from app.db.investigation_models import Investigation
 from app.db.live_models import Alert
 from app.db.session import SessionLocal
-from app.schemas.gate import GateWeights
+from app.schemas.gate import SIGNALS, GateWeights
 from app.services.history_service import HISTORY_DAYS, HostHistory, host_history
+from app.services.sample_alerts import sample_alert
 
 NO_HISTORY = HostHistory(confirmed=0, cleared=0)
 DB = {"POSTGRES_USER": "x", "POSTGRES_PASSWORD": "x", "POSTGRES_DB": "x_test"}
@@ -26,7 +28,8 @@ def state(level="high", iforest=0.6, mitre=0.7, llm=0.9, malicious=True, inciden
     """The gate's inputs; None leaves a signal out."""
     return {
         "incident_id": incident_id,
-        "alert": {"host": "WS1", "anomaly_score": iforest, "rule_hits": [{"level": level, "detection": "sigma"}] if level else []},
+        "alert": {"host": "WS1", "anomaly_score": iforest,  # no rule status: never the sigma_precise profile
+                  "rule_hits": [{"level": level, "detection": "sigma"}] if level else []},
         "mitre_matches": [{"technique_id": "T1003.001", "similarity": mitre}, {"technique_id": "T1003", "similarity": 0.1}] if mitre is not None else [],
         "llm_verdict": {"confidence": llm, "is_malicious": malicious} if llm is not None else {},
     }
@@ -82,10 +85,139 @@ def test_without_a_verdict_a_person_decides_whatever_the_score() -> None:
     assert b.decision == "human" and b.is_malicious is None and "no verdict" in b.reason
 
 
-def test_missing_signals_are_marked_not_invented() -> None:
-    b = score(state(level=None, iforest=None, mitre=None), NO_HISTORY, settings())
-    assert [n for n, s in b.signals.items() if not s.available] == ["anomaly", "mitre", "history"]
-    assert all(b.signals[n].contribution == 0 and b.signals[n].detail for n in ("anomaly", "mitre", "history"))
+# --- rule a: an unavailable signal's weight is shared out -------------------------------------------
+
+
+def test_no_history_gives_a_third_each() -> None:
+    b = score(state(), NO_HISTORY, settings())
+    assert {n: s.weight for n, s in b.signals.items()} == {"anomaly": 0.3333, "mitre": 0.3333, "llm": 0.3333, "history": 0.0}
+    assert b.confidence == pytest.approx((0.85 + 0.7 + 0.9) / 3, abs=1e-4)  # not dragged down by the missing one
+    assert b.profile_weights.history == 0.1  # what was configured is still on the record
+
+
+def test_no_anomaly_score_is_shared_out_in_proportion() -> None:
+    b = score(state(level=None, iforest=None), HostHistory(confirmed=2, cleared=0), settings())
+    assert {n: s.weight for n, s in b.signals.items()} == {"anomaly": 0.0, "mitre": 0.4286, "llm": 0.4286, "history": 0.1429}
+    assert b.confidence == pytest.approx((0.3 * 0.7 + 0.3 * 0.9 + 0.1 * 0.75) / 0.7, abs=1e-4)
+    s = b.signals["anomaly"]
+    assert s.value is None and s.contribution == 0 and "no rule level" in s.detail
+
+
+def test_weights_used_always_sum_to_one_in_every_profile_and_combination() -> None:
+    s = settings()
+    for weights in (s.GATE_WEIGHTS_DEFAULT, s.GATE_WEIGHTS_SIGMA_PRECISE, s.GATE_WEIGHTS_IFOREST_ONLY):
+        for r in range(1, len(SIGNALS) + 1):
+            for available in combinations(SIGNALS, r):
+                used = weights_used(weights, set(available))
+                assert sum(used.values()) == pytest.approx(1.0)
+                assert all((used[n] > 0) == (n in available) for n in SIGNALS)
+                first = available[0]  # the proportions between the remaining signals are kept
+                assert all(used[n] / used[first] == pytest.approx(getattr(weights, n) / getattr(weights, first)) for n in available)
+
+
+def test_a_zero_score_is_a_signal_not_a_missing_one() -> None:
+    b = score(state(level=None, iforest=0.0, mitre=0.3, llm=0.4), NO_HISTORY, settings())
+    assert b.signals["anomaly"].available and b.signals["anomaly"].weight == 0.3889  # 0.35 / 0.90
+
+
+def test_no_signal_at_all_goes_to_a_person() -> None:
+    b = score(state(level=None, iforest=None, mitre=None, llm=None), NO_HISTORY, settings())
+    assert b.decision == "human" and b.confidence == 0 and not any(s.available for s in b.signals.values())
+
+
+def test_signals_that_carry_no_weight_cannot_dismiss() -> None:
+    only_history = settings(GATE_WEIGHTS_DEFAULT=GateWeights(anomaly=0, mitre=0, llm=0, history=1))
+    b = score(state(llm=0.9, malicious=False), NO_HISTORY, only_history)
+    assert b.decision == "human" and "weight" in b.reason  # not "0.00 is below 0.40, dismiss"
+
+
+# --- rule b: the disagreement guard -----------------------------------------------------------------
+
+
+def test_disagreement_overrides_a_total_above_the_threshold() -> None:
+    heavy = settings(GATE_WEIGHTS_DEFAULT=GateWeights(anomaly=0.45, mitre=0.05, llm=0.45, history=0.05))
+    b = score(state(level="critical", mitre=0.2, llm=0.95), NO_HISTORY, heavy)
+    assert b.confidence > 0.8 and b.decision == "human"
+    d = b.disagreement
+    assert d.flagged and (d.high, d.low, d.gap, d.limit) == ("anomaly", "mitre", 0.75, 0.5) and "disagree" in b.reason
+
+
+def test_disagreement_overrides_a_total_below_the_dismiss_line() -> None:
+    b = score(state(level=None, iforest=0.1, mitre=0.65, llm=0.9, malicious=False), NO_HISTORY, settings())
+    assert b.confidence < 0.4 and b.decision == "human" and b.disagreement.gap == 0.55
+
+
+@pytest.mark.parametrize(("mitre", "flagged"), [(0.35, False), (0.3499, True), (0.36, False)])
+def test_exactly_at_the_limit_is_still_agreement(mitre, flagged) -> None:
+    b = score(state(level="high", mitre=mitre, llm=0.8), NO_HISTORY, settings())  # 0.85 - 0.35 in floats is not quite 0.5
+    assert b.disagreement.flagged is flagged
+
+
+def test_history_can_disagree_too_but_a_missing_signal_cannot() -> None:
+    often_cleared = HostHistory(confirmed=0, cleared=8)  # 0.1
+    assert score(state(), often_cleared, settings()).disagreement.low == "history"
+    assert score(state(), often_cleared, settings()).decision == "human"
+    b = score(state(mitre=None), NO_HISTORY, settings())  # an absent MITRE match is not a 0.0
+    assert b.disagreement.flagged is False and b.disagreement.gap == 0.05
+    assert score(state(level=None, iforest=None, mitre=None), NO_HISTORY, settings()).disagreement is None  # only one signal
+
+
+def test_the_disagreement_limit_is_configurable() -> None:
+    assert score(state(level="high", mitre=0.2), NO_HISTORY, settings(GATE_MAX_DISAGREEMENT=0.7)).disagreement.flagged is False
+
+
+# --- rule c: a weight profile per kind of detection ---------------------------------------------------
+
+
+def hit(level="high", detection="sigma", status="test") -> dict:
+    return {"level": level, "detection": detection, "status": status}
+
+
+@pytest.mark.parametrize(("hits", "iforest", "profile"), [
+    ([hit("high")], 0.6, "sigma_precise"), ([hit("critical", status="stable")], None, "sigma_precise"),
+    ([hit("low"), hit("high")], 0.6, "sigma_precise"),  # one precise rule is enough
+    ([hit("medium")], 0.6, "default"), ([hit("low")], 0.9, "default"),
+    ([hit("high", status="deprecated")], 0.6, "default"), ([hit("high", status="unsupported")], 0.6, "default"),
+    ([hit("high", status=None)], 0.6, "default"),  # unknown status: not called precise
+    ([hit("high", detection="fallback", status=None)], 0.6, "default"),
+    ([], 0.7, "iforest_only"), ([], None, "default"),
+])
+def test_profile_per_detection_type(hits, iforest, profile) -> None:
+    assert profile_of({"rule_hits": hits, "anomaly_score": iforest}) == profile
+
+
+@pytest.mark.parametrize(("hits", "profile", "expected"), [
+    ([hit("high")], "sigma_precise", 0.20 * 0.85 + 0.40 * 0.7 + 0.30 * 0.9 + 0.10 * 0.75),
+    ([], "iforest_only", 0.35 * 0.6 + 0.15 * 0.7 + 0.40 * 0.9 + 0.10 * 0.75),
+])
+def test_the_profile_changes_the_score(hits, profile, expected) -> None:
+    s = state()
+    s["alert"]["rule_hits"] = hits
+    b = score(s, HostHistory(confirmed=2, cleared=0), settings())
+    assert b.profile == profile and b.confidence == pytest.approx(expected, abs=1e-4)
+
+
+def test_missing_signals_are_shared_within_the_chosen_profile() -> None:
+    s = state()
+    s["alert"]["rule_hits"] = [hit("high")]
+    b = score(s, NO_HISTORY, settings())
+    assert {n: x.weight for n, x in b.signals.items()} == {"anomaly": 0.2222, "mitre": 0.4444, "llm": 0.3333, "history": 0.0}
+
+
+def test_profiles_come_from_the_environment(monkeypatch) -> None:
+    monkeypatch.setenv("GATE_WEIGHTS_SIGMA_PRECISE", '{"anomaly":1,"mitre":0,"llm":0,"history":0}')
+    s = state(level=None)
+    s["alert"]["rule_hits"] = [hit("high")]
+    assert score(s, NO_HISTORY, settings()).confidence == 0.85
+
+
+def test_the_rule_status_travels_from_the_rule_file_to_the_alert(sigma_rules) -> None:
+    status = {m["filename"]: m["status"] for m in sigma_rules.engine.matchers}
+    assert status["t1003_lsass_comsvcs.yml"] == "test" and status["t1033_whoami_system.yml"] == "deprecated"
+    lsass = sample_alert("T1003.001").alert.model_dump(mode="json")
+    assert {h["status"] for h in lsass["rule_hits"]} == {"test"} and profile_of(lsass) == "sigma_precise"
+    assert profile_of(sample_alert("T1033").alert.model_dump(mode="json")) == "default"  # its rule is deprecated
+    assert profile_of(sample_alert("T1059").alert.model_dump(mode="json")) == "default"  # a fallback check, level high
 
 
 def test_thresholds_weights_and_levels_come_from_the_environment(monkeypatch) -> None:

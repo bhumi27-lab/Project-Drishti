@@ -7,6 +7,11 @@ confidence = sum of weight * signal, over four signals of 0-1 that all mean "thi
 - llm:     the Detective's confidence that it is malicious (a benign verdict counts as 1 - confidence)
 - history: what analysts decided about this host before
 
+Three rules adapt it to the incident (Phase I review):
+a) an unavailable signal's weight is shared among the others in proportion to their weights;
+b) two signals more than 0.5 apart send it to a person, whatever the total;
+c) the weights depend on what raised the alert (``profile_of``).
+
 >= threshold and malicious -> auto; < dismiss threshold and benign -> dismiss; everything
 else -> a person. Thresholds, weights and level scores come from the settings.
 ``score`` is pure; ``decide`` is the graph node around it.
@@ -18,13 +23,16 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from app.core.config import Settings, get_settings
 from app.orchestration.state import IncidentState
-from app.schemas.gate import SIGNALS, GateBreakdown, GateWeights, Signal, SignalName
+from app.schemas.gate import SIGNALS, Disagreement, GateBreakdown, GateWeights, ProfileName, Signal, SignalName
 from app.services.history_service import HostHistory, host_history
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session, sessionmaker
 
 Reading = tuple[float | None, str]  # a signal's value (None = unavailable) and where it came from
+
+PRECISE_LEVELS = {"high", "critical"}
+RETIRED_STATUSES = {"deprecated", "unsupported"}
 
 
 def _audit(event: str, details: dict[str, Any]) -> dict[str, Any]:
@@ -69,14 +77,58 @@ def history_signal(history: HostHistory) -> Reading:
     return history.score, f"{history.confirmed} confirmed, {history.cleared} cleared by analysts"
 
 
+# --- the three dynamic rules -------------------------------------------------------------------------
+
+
+def profile_of(alert: dict[str, Any]) -> ProfileName:
+    """Rule c: which weights fit what the Watcher reported.
+
+    A fallback check is a rule of ours but not a vetted Sigma rule, so it gets neither
+    special profile. A rule whose status is unknown is not called precise.
+    """
+    hits = alert.get("rule_hits") or []
+    if any(h.get("detection") == "sigma" and h.get("level") in PRECISE_LEVELS
+           and h.get("status") and h["status"] not in RETIRED_STATUSES for h in hits):
+        return "sigma_precise"
+    if not hits and alert.get("anomaly_score") is not None:
+        return "iforest_only"
+    return "default"
+
+
+def profile_weights(profile: ProfileName, settings: Settings) -> GateWeights:
+    return {"default": settings.GATE_WEIGHTS_DEFAULT, "sigma_precise": settings.GATE_WEIGHTS_SIGMA_PRECISE,
+            "iforest_only": settings.GATE_WEIGHTS_IFOREST_ONLY}[profile]
+
+
+def weights_used(weights: GateWeights, available: set[SignalName]) -> dict[SignalName, float]:
+    """Rule a: the available signals share all the weight, in proportion. All zero if they carry none."""
+    total = sum(getattr(weights, n) for n in available)
+    return {n: getattr(weights, n) / total if n in available and total > 0 else 0.0 for n in SIGNALS}
+
+
+def disagreement_of(values: dict[SignalName, float], limit: float) -> Disagreement | None:
+    """Rule b: the widest gap between two available signals, whatever their weights."""
+    if len(values) < 2:
+        return None
+    high, low = max(values, key=lambda n: values[n]), min(values, key=lambda n: values[n])
+    gap = round(values[high] - values[low], 4)  # 0.85 - 0.35 is 0.5, not 0.50000000000001
+    return Disagreement(high=high, low=low, gap=gap, limit=limit, flagged=gap > limit)
+
+
 # --- score and route ---------------------------------------------------------------------------------
 
 
-def route(confidence: float, is_malicious: bool | None, settings: Settings) -> tuple[Literal["auto", "human", "dismiss"], str]:
-    """The decision and why, in one line."""
+def route(confidence: float | None, is_malicious: bool | None, disagreement: Disagreement | None,
+          settings: Settings) -> tuple[Literal["auto", "human", "dismiss"], str]:
+    """The decision and why, in one line. ``confidence`` None = no available signal carries any weight."""
     high, low = settings.CONFIDENCE_THRESHOLD, settings.DISMISS_THRESHOLD
     if is_malicious is None:
         return "human", "the Detective gave no verdict"
+    if confidence is None:
+        return "human", "no available signal carries any weight"
+    if disagreement and disagreement.flagged:
+        d = disagreement
+        return "human", f"the signals disagree: {d.high} is {d.gap:.2f} above {d.low} (limit {d.limit:.2f}), so the {confidence:.2f} is not trusted"
     if confidence >= high:
         if is_malicious:
             return "auto", f"malicious and {confidence:.2f} reaches the {high:.2f} threshold"
@@ -90,27 +142,32 @@ def route(confidence: float, is_malicious: bool | None, settings: Settings) -> t
 
 def score(state: IncidentState, history: HostHistory, settings: Settings) -> GateBreakdown:
     """The whole calculation. No database, no clock: the same input always gives the same breakdown."""
+    alert = state.get("alert") or {}
     verdict = state.get("llm_verdict") or {}
     readings: dict[SignalName, Reading] = {
-        "anomaly": anomaly_signal(state.get("alert") or {}, settings),
+        "anomaly": anomaly_signal(alert, settings),
         "mitre": mitre_signal(state.get("mitre_matches") or []),
         "llm": llm_signal(verdict),
         "history": history_signal(history),
     }
-    profile, weights = "default", settings.GATE_WEIGHTS_DEFAULT
-    used = _weights_used(weights, readings)
+    values = {name: value for name, (value, _) in readings.items() if value is not None}
+    profile = profile_of(alert)
+    weights = profile_weights(profile, settings)
+    used = weights_used(weights, set(values))
+    disagreement = disagreement_of(values, settings.GATE_MAX_DISAGREEMENT)
     signals = {
-        name: Signal(value=None if value is None else round(value, 4), weight=used[name],
+        name: Signal(value=None if value is None else round(value, 4), weight=round(used[name], 4),
                      contribution=round(used[name] * (value or 0.0), 4), detail=detail)
         for name, (value, detail) in readings.items()
     }
     # Rounded before it is compared, so what the analyst reads is what was decided on (0.7999999 is 0.80).
-    confidence = round(min(1.0, sum(used[n] * (readings[n][0] or 0.0) for n in SIGNALS)), 4)
-    decision, reason = route(confidence, verdict.get("is_malicious"), settings)
+    confidence = round(min(1.0, sum(used[n] * v for n, v in values.items())), 4)
+    decision, reason = route(confidence if any(used.values()) else None, verdict.get("is_malicious"), disagreement, settings)
     return GateBreakdown(
         signals=signals,
         profile=profile,
         profile_weights=weights,
+        disagreement=disagreement,
         confidence=confidence,
         threshold=settings.CONFIDENCE_THRESHOLD,
         dismiss_threshold=settings.DISMISS_THRESHOLD,
@@ -118,13 +175,6 @@ def score(state: IncidentState, history: HostHistory, settings: Settings) -> Gat
         decision=decision,
         reason=reason,
     )
-
-
-def _weights_used(weights: GateWeights, readings: dict[SignalName, Reading]) -> dict[SignalName, float]:
-    """The weight each signal gets for this incident."""
-    # TODO (Phase 6 item 3a): share an unavailable signal's weight out. Until then it simply counts as 0,
-    # which can only lower the confidence.
-    return {name: getattr(weights, name) for name in readings}
 
 
 # --- graph nodes ------------------------------------------------------------------------------------

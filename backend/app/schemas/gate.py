@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 SignalName = Literal["anomaly", "mitre", "llm", "history"]
 SIGNALS: tuple[SignalName, ...] = ("anomaly", "mitre", "llm", "history")
+ProfileName = Literal["default", "sigma_precise", "iforest_only"]
 Fraction = Annotated[float, Field(ge=0.0, le=1.0)]
 
 
@@ -40,7 +41,7 @@ class SigmaLevelScores(BaseModel):
 
 class Signal(BaseModel):
     value: Fraction | None  # None = not available for this incident
-    weight: Fraction  # the weight actually used
+    weight: Fraction  # the weight actually used (0 if unavailable: the others share it)
     contribution: float  # weight * value
     detail: str  # where the value came from, in a few words
 
@@ -49,12 +50,23 @@ class Signal(BaseModel):
         return self.value is not None
 
 
+class Disagreement(BaseModel):
+    """The two available signals that are furthest apart."""
+
+    high: SignalName
+    low: SignalName
+    gap: Fraction
+    limit: Fraction
+    flagged: bool  # gap above the limit: a person decides, whatever the total
+
+
 class GateBreakdown(BaseModel):
     """Everything needed to replay the decision by hand."""
 
     signals: dict[SignalName, Signal]
-    profile: str
-    profile_weights: GateWeights  # as configured, before any change for this incident
+    profile: ProfileName
+    profile_weights: GateWeights  # the profile as configured, before missing signals were shared out
+    disagreement: Disagreement | None  # None with fewer than two signals
     confidence: Fraction  # sum of the contributions
     threshold: Fraction
     dismiss_threshold: Fraction

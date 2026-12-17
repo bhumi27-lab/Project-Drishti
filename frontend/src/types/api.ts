@@ -96,6 +96,7 @@ export interface ApiRuleHit {
   rule_file: string | null
   title: string
   level: string
+  status: string | null // the Sigma rule's status, e.g. "deprecated"
   detection: 'sigma' | 'fallback'
   techniques: string[]
   tactics: string[]
