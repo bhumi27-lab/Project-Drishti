@@ -1,8 +1,8 @@
 """LangGraph wiring (docs/PROJECT_PLAN.md 7.3).
 
 watcher -> detective -> (needs context & requests < 2 -> fetch_context -> detective)
-        -> gate -> bouncer | human_review (pause) -> bouncer / end | dismiss
-           bouncer could not act on its own -> human_review
+        -> gate -> bouncer | request_review -> human_review (pause) -> bouncer / end | dismiss
+           bouncer could not act on its own -> request_review
 
 ``build_graph`` is the whole pipeline; with a checkpointer a paused incident survives a
 restart. ``build_investigation_graph`` is the Detective part alone (no gate, no pause).
@@ -47,20 +47,22 @@ def build_graph(*, watcher: Node, detective: Node, fetch_context: Node, gate: No
     from app.agents.bouncer import after_bouncer
     from app.agents.confidence_gate import after_gate, dismiss
     from app.agents.detective import after_detective
-    from app.agents.human_review import after_human, human_review
+    from app.agents.human_review import after_human, human_review, request_review
 
     graph = StateGraph(IncidentState)
     for name, node in {"watcher": watcher, "detective": detective, "fetch_context": fetch_context, "gate": gate,
-                       "bouncer": bouncer, "human_review": human_review, "dismiss": dismiss}.items():
+                       "bouncer": bouncer, "request_review": request_review, "human_review": human_review,
+                       "dismiss": dismiss}.items():
         graph.add_node(name, node)
     graph.set_entry_point("watcher")
     graph.add_edge("watcher", "detective")
     graph.add_conditional_edges(  # no usable verdict -> straight to a person, there is nothing to score
-        "detective", after_detective, {"fetch_context": "fetch_context", "gate": "gate", "human": "human_review"})
+        "detective", after_detective, {"fetch_context": "fetch_context", "gate": "gate", "human": "request_review"})
     graph.add_edge("fetch_context", "detective")
-    graph.add_conditional_edges("gate", after_gate, {"bouncer": "bouncer", "human_review": "human_review", "dismiss": "dismiss"})
+    graph.add_conditional_edges("gate", after_gate, {"bouncer": "bouncer", "human_review": "request_review", "dismiss": "dismiss"})
     graph.add_conditional_edges("human_review", after_human, {"bouncer": "bouncer", "end": END})
-    graph.add_conditional_edges("bouncer", after_bouncer, {"human_review": "human_review", "end": END})
+    graph.add_conditional_edges("bouncer", after_bouncer, {"human_review": "request_review", "end": END})
+    graph.add_edge("request_review", "human_review")
     graph.add_edge("dismiss", END)
     return graph.compile(checkpointer=checkpointer)
 

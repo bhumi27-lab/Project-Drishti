@@ -259,7 +259,7 @@ Confidence threshold slider (default 80), mitigation mode (Simulated / Real, wit
 | `context_requests` | id, investigation_id, requested_by, query (JSONB), result_summary, created_at |
 | `actions` | id, investigation_id, type (block_ip/kill_process/isolate_host), target (IP / host / host + ProcessGuid), mode (simulated/real), executed_by (bouncer/analyst), success, detail, created_at |
 | `approvals` | id, investigation_id, analyst, decision, comment, created_at |
-| `audit_log` | id (in order), investigation_id, actor, event, input_summary, result, details (JSONB), created_at |
+| `audit_log` | id (in order), investigation_id, seq (position in the incident's trail; unique with investigation_id), actor, event, input_summary, result, details (JSONB), created_at (when it happened) |
 | `blocklist` | ip, reason, investigation_id, created_at, expires_at |
 | `isolated_hosts` | id, host, reason, investigation_id, created_at, released_at |
 | `killed_processes` | id, host, process_guid, image, reason, investigation_id, created_at |
@@ -296,6 +296,7 @@ watcher ─► detective ─┬─► confidence_gate ─┬─► bouncer ─�
 ```
 
 - No usable verdict (LLM down, two invalid replies) skips the gate and goes straight to `human_review`.
+- Every way into `human_review` passes `request_review`, which records the hand-over and its reason.
 - After `human_review` only `approve` reaches the Bouncer; `reject` and `escalate` end without an action.
 - Every step is checkpointed in PostgreSQL, so a paused or interrupted incident carries on after a restart.
 - **Automatic start** (`services/investigation_queue.py`, `AUTO_INVESTIGATE=true`): one incident per alert, never per event. It starts once the alert has had no new hit for `AUTO_INVESTIGATE_DELAY_SECONDS` (10, at most 5x that after the first hit), `AUTO_INVESTIGATE_WORKERS` (1) at a time, so a replay cannot outrun the LLM or its rate limit. The incident row is written when queued, so queued and interrupted incidents continue after a restart. The Detective checks the provider's health first: a provider that is down sends the incident to a person with the reason. A run that fails for any other reason also ends with a person, never with an action.
@@ -495,7 +496,7 @@ This gives 3 auto, 2 human and 1 dismiss: every route of the gate is shown by re
 - [x] Bouncer simulated actions `block_ip`, `kill_process`, `isolate_host` + allowlist guard (IPs and hosts): `agents/bouncer.py`, `mitigation/{planner,guard,simulated}.py`; `MITIGATION_MODE`, `IP_ALLOWLIST` (IPs and networks), `HOST_ALLOWLIST` in config. Includes the gate fail-safe (no `auto` without all core evidence)
 - [x] Replayer honours actions (drops events from blocked IPs, killed processes, isolated hosts): `services/containment_service.py`, dropped events are counted (`dropped` / `events_dropped`), never stored; children found through stored ParentProcessGuid links; live ingest is not filtered; `scripts/release_containment.py` lifts all blocks for the next demo run. Also automatic investigations: `services/investigation_queue.py` (`AUTO_INVESTIGATE`, `_WORKERS`, `_DELAY_SECONDS`)
 - [x] Human review pause/resume via the Approvals API: `api/v1/routes/approvals.py` (`GET` the waiting incidents with a `reason`, `POST` approve / reject / escalate with optional `comment` and `analyst`), `IncidentService.resume`; the decision goes to `approvals`; one decision at a time per incident (PostgreSQL advisory lock), the loser gets 409
-- [ ] Audit log on every step
+- [x] Audit log on every step: agents write to `IncidentState.audit`, `services/audit_service.py` copies each new entry to `audit_log` after every graph step (actor, event, time it happened, one-line input summary and result, full details), once per entry (`seq`, migration `c7e1a2b94d58`); a `request_review` node records every hand-over to a person; context requests also go to `context_requests`
 - [ ] WebSocket events for stage changes
 
 ### Phase 7 — Connect frontend to backend
@@ -647,3 +648,4 @@ Larger local models · more knowledge sources (CVE, threat intel feeds) · advan
 | 2026-12-17 | 6 | Item 4: Bouncer with simulated `block_ip` / `kill_process` / `isolate_host`, targets only from logged evidence, allowlist guard for IPs, networks and hosts (refused -> recorded -> human, also after an approval); gate fail-safe: no automatic decision without all core evidence; 527 backend tests pass |
 | 2026-12-17 | 6 | Item 5: the replayer drops events from blocked IPs, isolated hosts and killed processes with their descendants (counted, never stored; `scripts/release_containment.py` lifts them). Plus automatic investigations: one per alert after it goes quiet, a queue of 1 worker, durable across restarts, LLM health check first, failures end with a person; 549 backend tests pass |
 | 2026-12-17 | 6 | Item 6: Approvals API: pending list with the reason each incident waits, approve / reject / escalate resumes the checkpointed graph (approval -> Bouncer at once, refused -> back to the queue with the reason), stored in `approvals`; per-incident advisory lock so two analysts or a worker never decide the same incident twice; 559 backend tests pass |
+| 2026-12-17 | 6 | Item 7: audit log on every step: each graph node writes an entry, copied to `audit_log` after every step with who (agent, analyst, orchestrator, operator), what, when, input summary and result, never twice; tested on every route (auto, dismiss, human, context loop, LLM down, refused action) against the graph's own history; 568 backend tests pass |

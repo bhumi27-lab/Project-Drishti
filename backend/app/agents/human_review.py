@@ -14,6 +14,23 @@ from app.orchestration.state import IncidentState
 from app.schemas.approval import Review
 
 
+def waiting_reason(values: dict[str, Any]) -> str | None:
+    """Why a person is asked, in one line: the most specific reason the state holds."""
+    result = (values.get("action") or {}).get("result") or {}
+    if result.get("status") == "refused":
+        return f"the Bouncer refused the action: {result.get('detail')}"
+    if (values.get("confidence_breakdown") or {}).get("reason"):
+        return values["confidence_breakdown"]["reason"]
+    return (values.get("llm_verdict") or {}).get("reason")
+
+
+def request_review(state: IncidentState) -> dict[str, Any]:
+    """Graph node just before the pause: puts the hand-over to a person, and why, on the record."""
+    entry = {"at": datetime.now(UTC).isoformat(), "actor": "orchestrator", "event": "awaiting_review",
+             "details": {"reason": waiting_reason(state), "proposed_action": state.get("action")}}
+    return {"audit": [*state.get("audit", []), entry]}
+
+
 def review_request(state: IncidentState) -> dict[str, Any]:
     """What the analyst is asked to decide on (the full state stays in the checkpoint)."""
     alert = state.get("alert") or {}
@@ -25,6 +42,7 @@ def review_request(state: IncidentState) -> dict[str, Any]:
         "technique_id": verdict.get("technique_id") or alert.get("technique_id"),
         "confidence": state.get("confidence"),
         "proposed_action": state.get("action"),
+        "reason": waiting_reason(state),
     }
 
 

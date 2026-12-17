@@ -215,7 +215,7 @@ def test_a_run_that_crashes_ends_with_a_person_and_no_action(clean_db, saver) ->
     (inc,) = investigations()
     assert (inc.stage, inc.status) == ("human", "open") and inc.state["action"] is None
     assert "the gate fell over" in inc.state["llm_verdict"]["reason"]
-    assert inc.state["audit"][-1]["event"] == "run_failed"
+    assert [a["event"] for a in inc.state["audit"]][-2:] == ["run_failed", "awaiting_review"]
 
 
 def test_the_health_check_is_reused_while_healthy_and_retried_when_not() -> None:

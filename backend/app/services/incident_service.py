@@ -19,8 +19,10 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.investigation_models import Approval, Investigation
 from app.db.live_models import Alert
+from app.agents.human_review import waiting_reason
 from app.orchestration.state import new_incident_state
 from app.schemas.approval import Review
+from app.services.audit_service import record, record_trail
 from app.schemas.incident import IncidentOut, IncidentStatus, ProposedAction, Stage
 
 # What the dashboard shows while a node is the next one to run.
@@ -31,6 +33,7 @@ STAGE_OF_NODE: dict[str, Stage] = {
     "gate": "gate",
     "dismiss": "gate",
     "bouncer": "bouncer",
+    "request_review": "human",
     "human_review": "human",
 }
 _REVIEWED: dict[str, IncidentStatus] = {"approve": "approved", "reject": "rejected", "escalate": "escalated"}
@@ -42,16 +45,6 @@ class NotAwaitingReview(Exception):
 
 class IncidentBusy(Exception):
     """Another request or worker is working on this incident right now."""
-
-
-def waiting_reason(values: dict[str, Any]) -> str | None:
-    """Why a person is asked, in one line: the most specific reason the state holds."""
-    result = (values.get("action") or {}).get("result") or {}
-    if result.get("status") == "refused":
-        return f"the Bouncer refused the action: {result.get('detail')}"
-    if (values.get("confidence_breakdown") or {}).get("reason"):
-        return values["confidence_breakdown"]["reason"]
-    return (values.get("llm_verdict") or {}).get("reason")
 
 
 def incident_out(rec: Investigation, host: str) -> IncidentOut:
@@ -133,8 +126,11 @@ class IncidentService:
                 .on_conflict_do_nothing(index_elements=["alert_id"])
                 .returning(Investigation.id)
             )
-            if new_id is not None and alert.status == "new":
-                alert.status = "investigating"
+            if new_id is not None:
+                if alert.status == "new":
+                    alert.status = "investigating"
+                record(db, "orchestrator", "queued", investigation_id=new_id, input_summary=f"alert {alert.id}: {alert.rule_title} on {alert.host}",
+                       result="investigation opened automatically")
             db.commit()
             return new_id
 
@@ -259,6 +255,7 @@ class IncidentService:
         finished = not snap.next
         with self._session_factory() as db:
             rec = db.get_one(Investigation, incident_id)
+            record_trail(db, incident_id, values.get("audit") or [])  # every step on the record, once
             rec.state = values
             rec.stage = "closed" if finished else STAGE_OF_NODE[snap.next[0]]
             if verdict.get("technique_id"):

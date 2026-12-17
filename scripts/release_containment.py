@@ -15,16 +15,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
-from app.db.investigation_models import AuditLog  # noqa: E402
 from app.db.session import SessionLocal  # noqa: E402
+from app.services.audit_service import record  # noqa: E402
 from app.services.containment_service import containment_changed, release_all  # noqa: E402
 
 
 def main() -> int:
     with SessionLocal() as db:
         counts = release_all(db, by="scripts/release_containment.py")
-        db.add(AuditLog(actor="operator", event="containment_released", input_summary="scripts/release_containment.py",
-                        result=f"{counts['ips']} IPs, {counts['hosts']} hosts, {counts['processes']} processes", details=counts))
+        record(db, "operator", "containment_released", input_summary="scripts/release_containment.py",
+               result=f"{counts['ips']} IPs, {counts['hosts']} hosts, {counts['processes']} processes", details=counts)
         db.commit()
     containment_changed()  # a running server is a different process: it sees this within a few seconds
     print(f"released: {counts['ips']} blocked IPs, {counts['hosts']} isolated hosts, {counts['processes']} killed processes")

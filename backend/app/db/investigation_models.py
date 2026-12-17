@@ -12,7 +12,7 @@ creates and migrates (``orchestration/checkpointer.py``), not Alembic.
 import uuid
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, Float, ForeignKey, Identity, Index, String, Text, UniqueConstraint, Uuid, func, text
+from sqlalchemy import BigInteger, Boolean, Integer, CheckConstraint, DateTime, Float, ForeignKey, Identity, Index, String, Text, UniqueConstraint, Uuid, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -121,9 +121,11 @@ class AuditLog(Base):
     """Append-only: who did what, when, on what input, with what result. ``id`` gives the order."""
 
     __tablename__ = "audit_log"
+    __table_args__ = (Index("uq_audit_log_investigation_seq", "investigation_id", "seq", unique=True),)
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
     investigation_id: Mapped[uuid.UUID | None] = _origin()
+    seq: Mapped[int | None] = mapped_column(Integer, nullable=True)  # position in the incident's own trail; None outside a graph
     actor: Mapped[str] = mapped_column(String(255), nullable=False)  # watcher, detective, gate, bouncer, or the analyst
     event: Mapped[str] = mapped_column(String(64), nullable=False)
     input_summary: Mapped[str | None] = mapped_column(Text, nullable=True)

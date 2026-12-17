@@ -1,4 +1,4 @@
-"""My migrations (a7d41e9b3c52 logs + alerts, d2b8f41c6e07 rule_hits + mitre_hints, f1c3a9e7b204 correlation_key, b5e2c8d0a913 parsed GIN index, e8a4d7c1f390 investigation tables) sit on top of Vedang's and change nothing of his."""
+"""My migrations (a7d41e9b3c52 logs + alerts, d2b8f41c6e07 rule_hits + mitre_hints, f1c3a9e7b204 correlation_key, b5e2c8d0a913 parsed GIN index, e8a4d7c1f390 investigation tables, c7e1a2b94d58 audit_log.seq) sit on top of Vedang's and change nothing of his."""
 
 from alembic import command
 from alembic.autogenerate import compare_metadata
@@ -17,6 +17,7 @@ HINTS = "d2b8f41c6e07"  # alerts.rule_hits + alerts.mitre_hints
 CORRELATION = "f1c3a9e7b204"  # alerts.correlation_key + index
 PARSED_INDEX = "b5e2c8d0a913"  # GIN index on logs.parsed (ProcessGuid lookups)
 INVESTIGATIONS = "e8a4d7c1f390"  # investigations and the tables around it
+AUDIT_SEQ = "c7e1a2b94d58"  # audit_log.seq
 INVESTIGATION_TABLES = {"investigations", "context_requests", "actions", "approvals", "audit_log", "blocklist", "isolated_hosts",
                         "killed_processes"}
 CHECKPOINT_TABLES = {"checkpoints", "checkpoint_blobs", "checkpoint_writes", "checkpoint_migrations"}  # LangGraph's own
@@ -25,7 +26,8 @@ VEDANG_TABLES = {"sigma_rules", "scans", "scan_rules", "campaigns", "incidents"}
 
 def test_revision_chain(alembic_config) -> None:
     script = ScriptDirectory.from_config(alembic_config)
-    assert script.get_heads() == [INVESTIGATIONS]
+    assert script.get_heads() == [AUDIT_SEQ]
+    assert script.get_revision(AUDIT_SEQ).down_revision == INVESTIGATIONS
     assert script.get_revision(INVESTIGATIONS).down_revision == PARSED_INDEX
     assert script.get_revision(PARSED_INDEX).down_revision == CORRELATION
     assert script.get_revision(CORRELATION).down_revision == HINTS
