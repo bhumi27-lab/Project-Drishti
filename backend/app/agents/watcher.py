@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
+from uuid import UUID
 
 import yaml
 from sqlalchemy import select, update
@@ -28,7 +29,7 @@ from app.db.live_models import Alert, Log
 from app.db.session import SessionLocal
 from app.ingest.slicing import FALLBACK_PREDICATES, SigmaRules
 from app.orchestration.state import IncidentState
-from app.schemas.alert import AlertOut
+from app.schemas.alert import AlertOut, SigmaHint
 from app.schemas.context import ContextQuery
 from app.schemas.event import NormalizedEvent
 from app.schemas.log import LogOut
@@ -297,10 +298,37 @@ class WatcherLite:
             return AlertOut.from_record(alert)
 
 
-def watch(state: IncidentState) -> IncidentState:
-    """Turn parsed logs into an alert plus initial related_events."""
-    # TODO: Tier 2 anomaly scoring, history lookup (Phase 4).
-    raise NotImplementedError
+MAX_STATE_EVENTS = 100  # of an alert's events, the newest this many travel in the graph state (hit_count has the total)
+
+
+def watch(state: IncidentState, session_factory: "sessionmaker[Session] | None" = None) -> dict:
+    """Graph node: hand the alert over. Loads it with its events, the Sigma hint and the parent chains of the processes involved."""
+    alert_id = UUID(str(state["alert"]["id"]))
+    with (session_factory or SessionLocal)() as db:
+        rec = db.get(Alert, alert_id)
+        if rec is None:
+            raise LookupError(f"alert {alert_id} does not exist")
+        alert = AlertOut.from_record(rec)
+        rows = list(db.scalars(
+            select(Log).where(Log.id.in_(alert.event_ids)).order_by(Log.timestamp.desc(), Log.id).limit(MAX_STATE_EVENTS)
+        ))
+        rows.reverse()  # oldest first, as they happened
+        seen_in = {g: r for r in reversed(rows) if (g := context_service.acting_guid(r.parsed))}  # first event per process
+        guids = list(dict.fromkeys(g for r in rows if (g := context_service.acting_guid(r.parsed))))
+        chains = [context_service.parent_chain(db, g, seen_in[g]) for g in guids[: context_service.MAX_CHAINS]]
+        events = [LogOut.from_record(r).model_dump(mode="json") for r in rows]
+    related = [c.model_dump(mode="json") for c in chains if c.links]
+    entry = _audit("alert_opened", {
+        "alert_id": str(alert_id), "host": alert.host, "rule_title": alert.rule_title, "severity": alert.severity,
+        "hits": alert.hit_count, "events": len(events), "chains": len(related), "anomaly_score": alert.anomaly_score,
+    })
+    return {
+        "alert": alert.model_dump(mode="json"),
+        "events": events,
+        "sigma_hint": SigmaHint.from_alert(alert).model_dump(mode="json"),
+        "related_events": _merge_related(list(state.get("related_events", [])), related),
+        "audit": [*state.get("audit", []), entry],
+    }
 
 
 MAX_CONTEXT_REQUESTS = 2  # the Detective may ask for more context at most this often per incident

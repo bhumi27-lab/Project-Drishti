@@ -1,22 +1,27 @@
-"""LangGraph wiring.
+"""LangGraph wiring (docs/PROJECT_PLAN.md 7.3).
 
-watcher -> detective -> (needs context & loops < 2 -> watcher.fetch_context -> detective)
-        -> confidence_gate -> bouncer | human_review (pause) | dismiss
+watcher -> detective -> (needs context & requests < 2 -> fetch_context -> detective)
+        -> gate -> bouncer | human_review (pause) -> bouncer / end | dismiss
 
-Phase 5 builds the investigation part (``build_investigation_graph``): the Detective and
-its context-request loop with the Watcher. It ends at "gate" or "human"; Phase 6 adds
-the Confidence Gate, the Bouncer and the human pause on top (``build_graph``).
+``build_graph`` is the whole pipeline; with a checkpointer a paused incident survives a
+restart. ``build_investigation_graph`` is the Detective part alone (no gate, no pause).
+Nodes are passed in, so tests can swap any of them.
 """
 
 from collections.abc import Callable
 from functools import partial
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from langgraph.graph import END, StateGraph
 
 from app.orchestration.state import IncidentState
 
-Node = Callable[[IncidentState], IncidentState]
+if TYPE_CHECKING:
+    from langgraph.checkpoint.base import BaseCheckpointSaver
+
+    from app.rag.retriever import Retrieval
+
+Node = Callable[[IncidentState], Any]  # returns the changed keys (or the whole state)
 
 
 def build_investigation_graph(detective: Node, fetch_context: Node) -> Any:
@@ -35,22 +40,65 @@ def build_investigation_graph(detective: Node, fetch_context: Node) -> Any:
     return graph.compile()
 
 
-def default_investigation_graph(session_factory: Any = None) -> Any:
-    """Wired to the configured LLM provider, the MITRE store and PostgreSQL."""
-    from app.agents.detective import Detective, detective_node, known_attack_techniques
-    from app.agents.watcher import fetch_context
-    from app.llm.provider import get_provider
-    from app.rag.retriever import get_retriever
+def build_graph(*, watcher: Node, detective: Node, fetch_context: Node, gate: Node, bouncer: Node,
+                checkpointer: "BaseCheckpointSaver | None" = None) -> Any:
+    """The full incident graph. ``human_review`` pauses it, which needs a checkpointer."""
+    from app.agents.confidence_gate import after_gate, dismiss
+    from app.agents.detective import after_detective
+    from app.agents.human_review import after_human, human_review
 
-    try:
+    graph = StateGraph(IncidentState)
+    for name, node in {"watcher": watcher, "detective": detective, "fetch_context": fetch_context, "gate": gate,
+                       "bouncer": bouncer, "human_review": human_review, "dismiss": dismiss}.items():
+        graph.add_node(name, node)
+    graph.set_entry_point("watcher")
+    graph.add_edge("watcher", "detective")
+    graph.add_conditional_edges(  # no usable verdict -> straight to a person, there is nothing to score
+        "detective", after_detective, {"fetch_context": "fetch_context", "gate": "gate", "human": "human_review"})
+    graph.add_edge("fetch_context", "detective")
+    graph.add_conditional_edges("gate", after_gate, {"bouncer": "bouncer", "human_review": "human_review", "dismiss": "dismiss"})
+    graph.add_conditional_edges("human_review", after_human, {"bouncer": "bouncer", "end": END})
+    graph.add_edge("bouncer", END)
+    graph.add_edge("dismiss", END)
+    return graph.compile(checkpointer=checkpointer)
+
+
+class _LazyRetriever:
+    """Connects to ChromaDB per incident, so a graph built while it was down recovers. Failures are audited by the node."""
+
+    def retrieve(self, hints: list[str], events: list[dict], k: int | None = None) -> "Retrieval":
+        from app.rag.retriever import get_retriever
+
         retriever = get_retriever()
-    except Exception:  # ChromaDB down: the Detective still runs, and the node audits the missing retrieval
-        retriever = None
-    detective = Detective(get_provider(), known_attack_techniques())
-    return build_investigation_graph(detective_node(detective, retriever), partial(fetch_context, session_factory=session_factory))
+        return retriever.retrieve(hints, events) if k is None else retriever.retrieve(hints, events, k)
 
 
-def build_graph() -> Any:
-    """Build and compile the full incident graph (Phase 6)."""
-    # TODO: Confidence Gate, Bouncer, human_review with a checkpointer for the pause.
-    raise NotImplementedError
+def _default_detective() -> Node:
+    """The Detective on the configured LLM provider and the MITRE store."""
+    from app.agents.detective import Detective, detective_node, known_attack_techniques
+    from app.llm.provider import get_provider
+
+    return detective_node(Detective(get_provider(), known_attack_techniques()), _LazyRetriever())  # type: ignore[arg-type]
+
+
+def default_investigation_graph(session_factory: Any = None) -> Any:
+    """The Detective part, wired to the configured LLM provider, the MITRE store and PostgreSQL."""
+    from app.agents.watcher import fetch_context
+
+    return build_investigation_graph(_default_detective(), partial(fetch_context, session_factory=session_factory))
+
+
+def default_graph(checkpointer: "BaseCheckpointSaver", session_factory: Any = None) -> Any:
+    """The full graph as the app runs it."""
+    from app.agents.bouncer import respond
+    from app.agents.confidence_gate import decide
+    from app.agents.watcher import fetch_context, watch
+
+    return build_graph(
+        watcher=partial(watch, session_factory=session_factory),
+        detective=_default_detective(),
+        fetch_context=partial(fetch_context, session_factory=session_factory),
+        gate=decide,
+        bouncer=respond,
+        checkpointer=checkpointer,
+    )

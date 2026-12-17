@@ -14,6 +14,12 @@ class ApprovalRequest(BaseModel):
     comment: str | None = Field(default=None, max_length=2000)
 
 
+class Review(ApprovalRequest):
+    """An analyst's decision as it goes back into the paused graph (``IncidentState.review``)."""
+
+    analyst: str = Field(min_length=1, max_length=255)
+
+
 class ApprovalOut(BaseModel):
     id: str
     incident_id: str

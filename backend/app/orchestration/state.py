@@ -16,11 +16,12 @@ class IncidentState(TypedDict):
     confidence_breakdown: dict
     decision: Literal["auto", "human", "dismiss"]
     action: dict | None
+    review: dict | None  # schemas.approval.Review: what the analyst decided; None if nobody was asked
     audit: list[dict]
 
 
 def new_incident_state(incident_id: str, alert: dict, events: list[dict], sigma_hint: dict) -> IncidentState:
-    """A fresh state as the Watcher hands an alert over."""
+    """A fresh state. The full graph starts with ``alert = {"id": ...}`` and its Watcher node loads the rest."""
     return IncidentState(
         incident_id=incident_id,
         alert=alert,
@@ -34,5 +35,6 @@ def new_incident_state(incident_id: str, alert: dict, events: list[dict], sigma_
         confidence_breakdown={},
         decision="human",  # until the gate decides; anything that fails early stays with a human
         action=None,
+        review=None,
         audit=[],
     )

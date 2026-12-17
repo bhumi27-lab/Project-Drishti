@@ -24,6 +24,21 @@ if config.config_file_name is not None:
 # target_metadata = mymodel.Base.metadata
 target_metadata = Base.metadata
 
+# Created and migrated by langgraph-checkpoint-postgres (app/orchestration/checkpointer.py),
+# not by Alembic. Without this, autogenerate sees tables it has no model for and drops them.
+LANGGRAPH_TABLES = {
+    "checkpoints",
+    "checkpoint_blobs",
+    "checkpoint_writes",
+    "checkpoint_migrations",
+}
+
+
+def include_object(object_, name, type_, reflected, compare_to) -> bool:
+    """Autogenerate filter: False means "leave this object alone"."""
+    return not (type_ == "table" and name in LANGGRAPH_TABLES)
+
+
 config.set_main_option(
     "sqlalchemy.url",
     get_settings().DATABASE_URL.replace("%", "%%")
@@ -53,6 +68,7 @@ def run_migrations_offline() -> None:
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
+        include_object=include_object,
     )
 
     with context.begin_transaction():
@@ -74,7 +90,9 @@ def run_migrations_online() -> None:
 
     with connectable.connect() as connection:
         context.configure(
-            connection=connection, target_metadata=target_metadata
+            connection=connection,
+            target_metadata=target_metadata,
+            include_object=include_object,
         )
 
         with context.begin_transaction():

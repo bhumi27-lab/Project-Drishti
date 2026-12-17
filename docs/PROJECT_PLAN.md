@@ -120,11 +120,11 @@ Project-Drishti/
 │   │   │   ├── Rules/            # Sigma .yml rules (6 techniques)
 │   │   │   └── Logs/             # full Sysmon recordings (Git LFS, source for slices only)
 │   │   ├── ingest/               # sysmon_xml.py (parser), normalize.py (-> NormalizedEvent), slicing.py (replay slices)
-│   │   ├── orchestration/        # state.py, graph.py
+│   │   ├── orchestration/        # state.py, graph.py, checkpointer.py
 │   │   ├── rag/                  # ingest_mitre.py, retriever.py
 │   │   ├── llm/                  # provider.py (LLMProvider), ollama_client.py, nemotron_client.py, prompts/
 │   │   ├── mitigation/           # base.py, simulated.py (block_ip, kill_process, isolate_host), windows_firewall.py (disabled), iptables.py (disabled)
-│   │   ├── db/                   # models.py, session.py, migrations/
+│   │   ├── db/                   # models.py (scan engine), live_models.py, investigation_models.py, session.py
 │   │   ├── schemas/              # Pydantic models (incl. event.py: NormalizedEvent)
 │   │   └── services/             # incident_service, audit_service, replay_service
 │   ├── tests/
@@ -254,14 +254,17 @@ Confidence threshold slider (default 80), mitigation mode (Simulated / Real, wit
 | Table | Key columns |
 |---|---|
 | `logs` | id, timestamp, host, event_id (Sysmon EventID), process, parent_process, command_line, user, src_ip, dst_ip, raw (original XML), parsed (JSONB, all Sysmon fields), scenario (technique id / `background` / null), alert_id (nullable). Indexes: (host, timestamp), event_id |
-| `alerts` | id, created_at, log_ids[], host, src_ip, rule_hits[] (Sigma rule id, title, level), mitre_hints[] (technique ids from Sigma tags), anomaly_score, severity, status, scenario, incident_id |
-| `incidents` | id, alert_id, state (JSONB snapshot), stage, technique_id, technique_name, confidence, decision (auto/human/dismiss), status (open/blocked/approved/rejected/escalated/dismissed), summary, severity, proposed_action (JSONB), created_at, closed_at |
-| `context_requests` | id, incident_id, requested_by, query, result_summary, created_at |
-| `actions` | id, incident_id, type (block_ip/kill_process/isolate_host), target (IP / host / host + ProcessGuid), mode (simulated/real), executed_by (bouncer/analyst), success, created_at |
-| `approvals` | id, incident_id, analyst, decision, comment, created_at |
-| `audit_log` | id, incident_id, actor, event, details (JSONB), created_at |
-| `blocklist` | ip, reason, incident_id, created_at, expires_at |
-| `isolated_hosts` | host, reason, incident_id, created_at, released_at |
+| `alerts` | id, created_at, log_ids[], host, src_ip, rule_hits[] (Sigma rule id, title, level), mitre_hints[] (technique ids from Sigma tags), anomaly_score, severity, status, scenario |
+| `investigations` | id (= `IncidentState.incident_id` and the graph's thread id), alert_id (unique), state (JSONB snapshot), stage, technique_id, technique_name, confidence, confidence_breakdown (JSONB), decision (auto/human/dismiss), status (open/blocked/approved/rejected/escalated/dismissed), summary, severity, proposed_action (JSONB), created_at, updated_at, closed_at |
+| `context_requests` | id, investigation_id, requested_by, query (JSONB), result_summary, created_at |
+| `actions` | id, investigation_id, type (block_ip/kill_process/isolate_host), target (IP / host / host + ProcessGuid), mode (simulated/real), executed_by (bouncer/analyst), success, detail, created_at |
+| `approvals` | id, investigation_id, analyst, decision, comment, created_at |
+| `audit_log` | id (in order), investigation_id, actor, event, input_summary, result, details (JSONB), created_at |
+| `blocklist` | ip, reason, investigation_id, created_at, expires_at |
+| `isolated_hosts` | id, host, reason, investigation_id, created_at, released_at |
+| `killed_processes` | id, host, process_guid, image, reason, investigation_id, created_at |
+
+**Naming:** an "incident" in this plan, the API and the UI is a row in `investigations`. The table `incidents` belongs to the scan engine (one matched event group) and is never altered. LangGraph keeps paused graphs in its own tables (`checkpoints`, `checkpoint_blobs`, `checkpoint_writes`, `checkpoint_migrations`), created by the library, outside Alembic. See `docs/decisions.md` (2026-12-17).
 
 ### 7.2 LangGraph state
 
@@ -279,6 +282,7 @@ class IncidentState(TypedDict):
     confidence_breakdown: dict
     decision: Literal["auto", "human", "dismiss"]
     action: dict | None
+    review: dict | None            # what the analyst decided: decision, analyst, comment
     audit: list[dict]
 ```
 
@@ -290,6 +294,10 @@ watcher ─► detective ─┬─► confidence_gate ─┬─► bouncer ─�
             └─────────┘                    └─► dismiss ─► END
    (needs_more_context and context_requests < 2 → back to watcher.fetch_context)
 ```
+
+- No usable verdict (LLM down, two invalid replies) skips the gate and goes straight to `human_review`.
+- After `human_review` only `approve` reaches the Bouncer; `reject` and `escalate` end without an action.
+- Every step is checkpointed in PostgreSQL, so a paused or interrupted incident carries on after a restart.
 
 ### 7.4 Agent specs
 
@@ -475,7 +483,7 @@ This gives 3 auto, 2 human and 1 dismiss: every route of the gate is shown by re
 - [x] Tests with fixed sample alerts from each of the 6 scenarios: `tests/test_detective_scenarios.py`. Each scenario's alert is built from its replay slice as the live Watcher merges it (`services/sample_alerts.py`, stable ids; host, severity, detection, event count and processes pinned). A fake "analyst" provider (no network) reads the prompt it gets, checks it (hint unverified, no scenario label, events and MITRE matches present) and answers per section 8: T1003.001 / T1055 isolate_host, T1059 kill_process (refined to T1059.001), T1021.002 block_ip, T1053.005 kill_process, T1033 not malicious; for PsExec and process injection it first asks for context, so the loop runs against PostgreSQL with the fetched events in the second prompt. Optional manual run with the real providers: `scripts/run_detective.py` (health check first, skips a provider that is not ready, warns that Nemotron sends the alert to NVIDIA, never prints the key)
 
 ### Phase 6 — Orchestration, Gate, Bouncer, Human-in-the-loop
-- [ ] `IncidentState` + LangGraph graph (section 7.3)
+- [x] `IncidentState` + LangGraph graph (section 7.3): `orchestration/graph.py` `build_graph`, checkpoints in PostgreSQL (`orchestration/checkpointer.py`), pause and resume (`agents/human_review.py`, `services/incident_service.py`), tables in migration `e8a4d7c1f390`. Gate and Bouncer are safe placeholders until their items: everything goes to a person, nothing is executed
 - [ ] Confidence Gate with breakdown (`anomaly_score` from Sigma level + Isolation Forest)
 - [ ] Dynamic gate rules from the Phase I review (section 7.4), each with unit tests: a) redistribute the weight of unavailable signals proportionally (weights used always sum to 1; no signal at all → human), b) disagreement guard (any two signals more than 0.5 apart → human, whatever the total), c) per-detection-type weight profiles (`default`, `sigma_precise`, `iforest_only`); `confidence_breakdown` stores the weights actually used
 - [ ] Bouncer simulated actions `block_ip`, `kill_process`, `isolate_host` + allowlist guard (IPs and hosts)
@@ -627,3 +635,4 @@ Larger local models · more knowledge sources (CVE, threat intel feeds) · advan
 | 2026-12-13 | 5 | Item 5: Detective prompt (files in `llm/prompts/`, log text as JSON data between random-token markers, hint unverified) + strict `DetectiveVerdict` validation (shape, real ATT&CK id, context query), one retry then human, same path for both providers; 375 backend tests pass |
 | 2026-12-13 | 5 | Item 6: context-request loop as a LangGraph investigation graph (Detective <-> `fetch_context`, max 2, ends at gate or human), MITRE retrieval once per incident, `IncidentState.events`; 383 backend tests pass |
 | 2026-12-13 | 5 | Item 7: Detective tests on the fixed sample alert of all 6 scenarios with a fake LLM (two of them through the context loop on PostgreSQL), `scripts/run_detective.py` for real Ollama / Nemotron verdicts; 397 backend tests pass. Phase 5 complete |
+| 2026-12-17 | 6 | Item 1: full LangGraph graph (watcher -> detective + context loop -> gate -> bouncer / human pause / dismiss) with PostgreSQL checkpoints: a paused incident is resumed by a separate process, one cut off mid-run continues at its step; `investigations` + 7 related tables (migration `e8a4d7c1f390`), Alembic ignores the LangGraph tables; 413 backend tests pass |
