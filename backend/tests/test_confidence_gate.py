@@ -131,6 +131,38 @@ def test_signals_that_carry_no_weight_cannot_dismiss() -> None:
     assert b.decision == "human" and "weight" in b.reason  # not "0.00 is below 0.40, dismiss"
 
 
+# --- the fail-safe: no automatic decision without all the core evidence ---------------------------------
+
+
+PERFECT = dict(level="critical", iforest=0.95, mitre=0.95, llm=0.95)
+MISSING = {"anomaly": dict(level=None, iforest=None), "mitre": dict(mitre=None), "llm": dict(llm=None)}
+
+
+def test_with_all_core_evidence_it_may_act_alone_even_without_history() -> None:
+    b = score(state(**PERFECT), NO_HISTORY, settings())
+    assert b.decision == "auto" and b.missing_core == []
+
+
+@pytest.mark.parametrize("gone", ["anomaly", "mitre", "llm"])
+@pytest.mark.parametrize("history", [NO_HISTORY, HostHistory(confirmed=20, cleared=0)])
+def test_missing_core_evidence_is_never_auto_however_high_the_score(gone, history) -> None:
+    b = score(state(**{**PERFECT, **MISSING[gone]}), history, settings(CONFIDENCE_THRESHOLD=0.5))
+    assert b.confidence >= 0.9 and b.decision == "human" and b.missing_core == [gone]  # rule a still fills in the score
+
+
+def test_missing_core_evidence_is_not_dismissed_either() -> None:
+    b = score(state(level=None, iforest=0.1, mitre=None, llm=0.95, malicious=False), NO_HISTORY, settings())
+    assert b.confidence < 0.4 and b.decision == "human" and "mitre" in b.reason
+
+
+@pytest.mark.parametrize("scenario", ["T1003.001", "T1059"])
+def test_losing_chromadb_does_not_make_a_real_alert_automatic(scenario) -> None:
+    s = {"incident_id": "i", "alert": sample_alert(scenario).alert.model_dump(mode="json"), "mitre_matches": [],
+         "llm_verdict": {"confidence": 0.93, "is_malicious": True}}
+    b = score(s, NO_HISTORY, settings())
+    assert b.confidence > 0.8 and b.decision == "human"
+
+
 # --- rule b: the disagreement guard -----------------------------------------------------------------
 
 
@@ -286,4 +318,5 @@ def test_the_node_reads_history_and_audits_the_breakdown(clean_db) -> None:
     out = decide(state(incident_id=str(uuid.uuid4())), settings=settings())
     assert out["confidence_breakdown"]["signals"]["history"]["value"] == pytest.approx(0.6667)
     assert out["confidence"] == out["confidence_breakdown"]["confidence"] == 0.8017 and out["decision"] == "auto"
-    assert out["audit"][-1]["event"] == "gate_decision" and out["audit"][-1]["details"] == out["confidence_breakdown"]
+    assert out["audit"][0]["event"] == "gate_decision" and out["audit"][0]["details"] == out["confidence_breakdown"]
+    assert out["action"] is None and out["audit"][1]["event"] == "no_action_planned"

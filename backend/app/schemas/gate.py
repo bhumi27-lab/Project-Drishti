@@ -6,6 +6,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 SignalName = Literal["anomaly", "mitre", "llm", "history"]
 SIGNALS: tuple[SignalName, ...] = ("anomaly", "mitre", "llm", "history")
+# Without all three of these a person decides, whatever the score (docs/decisions.md, 2026-12-17). History is a bonus.
+CORE_SIGNALS: tuple[SignalName, ...] = ("anomaly", "mitre", "llm")
 ProfileName = Literal["default", "sigma_precise", "iforest_only"]
 Fraction = Annotated[float, Field(ge=0.0, le=1.0)]
 
@@ -67,6 +69,7 @@ class GateBreakdown(BaseModel):
     profile: ProfileName
     profile_weights: GateWeights  # the profile as configured, before missing signals were shared out
     disagreement: Disagreement | None  # None with fewer than two signals
+    missing_core: list[SignalName]  # core evidence that was not available; any entry means a person decides
     confidence: Fraction  # sum of the contributions
     threshold: Fraction
     dismiss_threshold: Fraction

@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 import uuid
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,8 @@ from app.agents.confidence_gate import after_gate
 from app.agents.detective import Detective, detective_node
 from app.agents.human_review import after_human
 from app.agents.watcher import correlation_key, fetch_context, watch
-from app.db.investigation_models import Investigation
+from app.core.config import Settings
+from app.db.investigation_models import Action, Investigation, IsolatedHost
 from app.db.live_models import Alert
 from app.db.session import SessionLocal
 from app.ingest.normalize import normalize_file
@@ -30,7 +32,7 @@ from tests.fakes import FakeProvider, verdict
 from tests.test_investigation_loop import ASK, KNOWN, FakeRetriever
 
 BACKEND = Path(__file__).resolve().parents[1]
-ACTION = {"type": "isolate_host", "target": "some-host"}
+ACTION = {"type": "isolate_host", "target": "some-host", "host": "some-host"}
 APPROVE = Review(decision="approve", analyst="asha", comment="looks real")
 
 
@@ -63,7 +65,7 @@ class Bouncer:
 
     def __call__(self, state) -> dict:
         self.seen.append(state["incident_id"])
-        return {}
+        return {"action": {**state["action"], "result": {"status": "executed"}}}
 
 
 def service(saver, *replies, decision="human", bouncer=None, gate=None):
@@ -98,7 +100,7 @@ def test_auto_goes_straight_to_the_bouncer(alert_id, saver) -> None:
     rec = row(incident)
     assert bouncer.seen == [str(incident)]
     assert (rec.stage, rec.status, rec.decision) == ("closed", "blocked", "auto") and rec.closed_at is not None
-    assert rec.technique_id == "T1003.001" and rec.confidence == 0.7 and rec.proposed_action == ACTION
+    assert rec.technique_id == "T1003.001" and rec.confidence == 0.7 and rec.proposed_action == {**ACTION, "result": {"status": "executed"}}
     assert alert_status(alert_id) == "closed"
 
 
@@ -248,18 +250,47 @@ def test_the_real_gate_scores_and_its_breakdown_is_stored(alert_id, saver, monke
     b = GateBreakdown.model_validate(rec.confidence_breakdown)
     assert rec.confidence == b.confidence == rec.state["confidence"] and rec.decision == b.decision == "human"
     assert b.signals["mitre"].value == 0.666 and b.signals["llm"].value == 0.9 and b.signals["history"].value is None
+    assert rec.proposed_action["type"] == "isolate_host" and rec.proposed_action["target"] == rec.state["alert"]["host"]
     (entry,) = [a for a in rec.state["audit"] if a["event"] == "gate_decision"]
     assert entry["actor"] == "gate" and entry["details"] == rec.confidence_breakdown
 
 
-def test_an_automatic_action_that_is_not_carried_out_goes_to_a_person(alert_id, saver) -> None:
-    svc, _ = service(saver, verdict(), decision="auto", bouncer=respond)  # the Bouncer cannot act yet
+def test_an_automatic_incident_without_an_action_goes_to_a_person_once(alert_id, saver) -> None:
+    svc, _ = service(saver, verdict(), gate=lambda s: {"decision": "auto", "action": None}, bouncer=respond)
     incident = svc.open(alert_id)
     svc.run(incident)
     rec = row(incident)
     assert (rec.stage, rec.status, rec.decision) == ("human", "open", "human")  # never reported as "blocked"
     svc.resume(incident, APPROVE)
-    assert row(incident).stage == "closed"  # asked once, not again and again
+    assert (row(incident).stage, row(incident).status) == ("closed", "approved")
+
+
+def test_an_allowlisted_target_always_ends_with_a_person(alert_id, saver) -> None:
+    strict = Settings(_env_file=None, POSTGRES_USER="x", POSTGRES_PASSWORD="x", POSTGRES_DB="x_test", HOST_ALLOWLIST="some-host")
+    svc, _ = service(saver, verdict(), decision="auto", bouncer=partial(respond, settings=strict))
+    incident = svc.open(alert_id)
+    svc.run(incident)
+    assert (row(incident).stage, row(incident).decision) == ("human", "human")
+    svc.resume(incident, APPROVE)  # an approval does not override the allowlist
+    rec = row(incident)
+    assert (rec.stage, rec.status) == ("human", "open") and "allowlist" in rec.proposed_action["result"]["detail"]
+    svc.resume(incident, Review(decision="reject", analyst="asha"))
+    assert row(incident).status == "rejected"
+    with SessionLocal() as db:
+        assert [(a.executed_by, a.success) for a in db.scalars(select(Action).order_by(Action.created_at))] == [("bouncer", False), ("analyst", False)]
+        assert db.scalar(select(func.count()).select_from(IsolatedHost)) == 0
+
+
+def test_an_approved_action_is_carried_out(alert_id, saver) -> None:
+    svc, _ = service(saver, verdict(), bouncer=respond)
+    incident = svc.open(alert_id)
+    svc.run(incident)
+    svc.resume(incident, APPROVE)
+    assert (row(incident).stage, row(incident).status) == ("closed", "approved")
+    with SessionLocal() as db:
+        (host,) = db.scalars(select(IsolatedHost))
+        assert host.host == "some-host" and host.investigation_id == incident
+        assert db.scalars(select(Action)).one().executed_by == "analyst"
 
 
 def test_routing_fails_towards_a_person() -> None:

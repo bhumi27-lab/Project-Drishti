@@ -332,6 +332,7 @@ watcher ─► detective ─┬─► confidence_gate ─┬─► bouncer ─�
     | `iforest_only` | Isolation Forest alert with no Sigma hit: little rule evidence, so lean on anomaly strength and the LLM's reasoning | 0.35 | 0.15 | 0.40 | 0.10 |
     Rule a) is applied to the chosen profile. A fallback check gets `default` (it is not a vetted Sigma rule). `iforest_only` cannot occur live yet: the Watcher scores alerts with the Isolation Forest but raises them only from rules.
 - Routing, after rule b): `confidence ≥ threshold (0.80)` and malicious → `auto`; `0.40 ≤ confidence < threshold` → `human`; `< 0.40` and not malicious → `dismiss` (still logged); a score and a verdict that contradict each other (high but benign, low but malicious) → `human`. Thresholds, weights and level scores come from `core/config.py` / `.env`
+- **Fail-safe:** `auto` and `dismiss` need all the core evidence: a detection signal, a MITRE similarity and a valid LLM verdict. If any is missing the incident goes to `human`, whatever the score. Rule a) still fills in the score that is shown (`missing_core` in the breakdown says what was not there)
 - `confidence_breakdown` records everything the UI and the audit log need to replay the decision: the raw signals, which were available, the profile name, **the weights actually used** (after redistribution), each signal's contribution, the disagreement flag and the final confidence
 
 **Bouncer**
@@ -345,7 +346,9 @@ watcher ─► detective ─┬─► confidence_gate ─┬─► bouncer ─�
 | `isolate_host` | host | row in `isolated_hosts`; the replayer drops later events from that host |
 
 - Real adapters exist only for `block_ip` and stay disabled unless `MITIGATION_MODE=real` **and** the IP is not in an allowlist (never block localhost, the gateway, or the dev machine). `kill_process` and `isolate_host` are simulated only in this prototype.
-- An allowlisted IP or host is never acted on automatically; the incident goes to human review instead
+- An allowlisted IP or host is never acted on automatically; the incident goes to human review instead. This also holds for an action an analyst approved. Loopback and the machine Drishti runs on are always protected
+- The Detective only suggests the kind of action. The target comes from the logged events: the alert's host, the process behind most of its events, or the address those processes talked to most. No target in the evidence → no action, and a person decides
+- `MITIGATION_MODE=real` has no adapter in this prototype: the Bouncer refuses every action instead of pretending
 - Every action goes to the `audit_log`
 
 ### 7.5 API (v1)
@@ -488,7 +491,7 @@ This gives 3 auto, 2 human and 1 dismiss: every route of the gate is shown by re
 - [x] `IncidentState` + LangGraph graph (section 7.3): `orchestration/graph.py` `build_graph`, checkpoints in PostgreSQL (`orchestration/checkpointer.py`), pause and resume (`agents/human_review.py`, `services/incident_service.py`), tables in migration `e8a4d7c1f390`. Gate and Bouncer are safe placeholders until their items: everything goes to a person, nothing is executed
 - [x] Confidence Gate with breakdown (`anomaly_score` from Sigma level + Isolation Forest): `agents/confidence_gate.py` (`score` pure, `decide` the node), `schemas/gate.py`, `services/history_service.py`; thresholds, weights and level scores in config; breakdown on `investigations.confidence_breakdown` and in the audit
 - [x] Dynamic gate rules from the Phase I review (section 7.4), each with unit tests: a) redistribute the weight of unavailable signals proportionally (weights used always sum to 1; no signal at all → human), b) disagreement guard (any two signals more than 0.5 apart → human, whatever the total), c) per-detection-type weight profiles (`default`, `sigma_precise`, `iforest_only`); `confidence_breakdown` stores the weights actually used. Done in `agents/confidence_gate.py` (`weights_used`, `disagreement_of`, `profile_of`), all configurable (`GATE_WEIGHTS_*`, `GATE_MAX_DISAGREEMENT`); rule hits now carry the Sigma rule's `status`
-- [ ] Bouncer simulated actions `block_ip`, `kill_process`, `isolate_host` + allowlist guard (IPs and hosts)
+- [x] Bouncer simulated actions `block_ip`, `kill_process`, `isolate_host` + allowlist guard (IPs and hosts): `agents/bouncer.py`, `mitigation/{planner,guard,simulated}.py`; `MITIGATION_MODE`, `IP_ALLOWLIST` (IPs and networks), `HOST_ALLOWLIST` in config. Includes the gate fail-safe (no `auto` without all core evidence)
 - [ ] Replayer honours actions (drops events from blocked IPs, killed processes, isolated hosts)
 - [ ] Human review pause/resume via the Approvals API
 - [ ] Audit log on every step
@@ -640,3 +643,4 @@ Larger local models · more knowledge sources (CVE, threat intel feeds) · advan
 | 2026-12-17 | 6 | Item 1: full LangGraph graph (watcher -> detective + context loop -> gate -> bouncer / human pause / dismiss) with PostgreSQL checkpoints: a paused incident is resumed by a separate process, one cut off mid-run continues at its step; `investigations` + 7 related tables (migration `e8a4d7c1f390`), Alembic ignores the LangGraph tables; 413 backend tests pass |
 | 2026-12-17 | 6 | Item 2: Confidence Gate with baseline weights 0.30 / 0.30 / 0.30 / 0.10, routes at 0.80 and 0.40, history from analyst decisions only, full breakdown stored, everything configurable and validated; an auto action that is not carried out goes to a person; 442 backend tests pass |
 | 2026-12-17 | 6 | Item 3: dynamic gate rules: missing signals' weight shared out in proportion, disagreement guard (gap > 0.5 -> human), weight profiles `default` / `sigma_precise` / `iforest_only`, each tested and configurable. With real signals and assumed LLM verdicts all 6 scenarios go to a person; T1003.001 is closest to auto at 0.7947; 470 backend tests pass |
+| 2026-12-17 | 6 | Item 4: Bouncer with simulated `block_ip` / `kill_process` / `isolate_host`, targets only from logged evidence, allowlist guard for IPs, networks and hosts (refused -> recorded -> human, also after an approval); gate fail-safe: no automatic decision without all core evidence; 527 backend tests pass |

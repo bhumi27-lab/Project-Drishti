@@ -101,6 +101,6 @@ def default_graph(checkpointer: "BaseCheckpointSaver", session_factory: Any = No
         detective=_default_detective(),
         fetch_context=partial(fetch_context, session_factory=session_factory),
         gate=partial(decide, session_factory=session_factory),
-        bouncer=respond,
+        bouncer=partial(respond, session_factory=session_factory),
         checkpointer=checkpointer,
     )

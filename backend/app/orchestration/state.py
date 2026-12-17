@@ -15,7 +15,7 @@ class IncidentState(TypedDict):
     confidence: float  # 0-1 from the gate
     confidence_breakdown: dict
     decision: Literal["auto", "human", "dismiss"]
-    action: dict | None
+    action: dict | None  # schemas.action.PlannedAction, plus "result" (ActionResult) once the Bouncer had it
     review: dict | None  # schemas.approval.Review: what the analyst decided; None if nobody was asked
     audit: list[dict]
 

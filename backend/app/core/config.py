@@ -1,13 +1,11 @@
 """Application settings loaded from environment / .env."""
 
-# TODO (Phase 6 item 4): MITIGATION_MODE=simulated|real, IP and host allowlists.
-
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
-from pydantic import Field, SecretStr, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, IPvAnyNetwork, SecretStr, field_validator, model_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from app.schemas.gate import GateWeights, SigmaLevelScores
 
@@ -51,6 +49,19 @@ class Settings(BaseSettings):
     GATE_WEIGHTS_IFOREST_ONLY: GateWeights = GateWeights(anomaly=0.35, mitre=0.15, llm=0.40, history=0.10)
     GATE_MAX_DISAGREEMENT: Annotated[float, Field(ge=0, le=1)] = 0.50  # two signals further apart than this: a person decides
     GATE_SIGMA_LEVELS: SigmaLevelScores = SigmaLevelScores()
+
+    # Mitigation. Only "simulated" exists; "real" makes the Bouncer refuse every action.
+    MITIGATION_MODE: Literal["simulated", "real"] = "simulated"
+    # Comma-separated targets no action may ever touch, also if an analyst approves it. IPs or
+    # networks (10.0.0.1, 10.0.0.0/24), and host names (short or full). Loopback and this machine
+    # are always protected (mitigation/guard.py).
+    IP_ALLOWLIST: Annotated[tuple[IPvAnyNetwork, ...], NoDecode] = ()
+    HOST_ALLOWLIST: Annotated[tuple[str, ...], NoDecode] = ()
+
+    @field_validator("IP_ALLOWLIST", "HOST_ALLOWLIST", mode="before")
+    @classmethod
+    def _comma_separated(cls, v: object) -> object:
+        return tuple(part.strip() for part in v.split(",") if part.strip()) if isinstance(v, str) else v
 
     @model_validator(mode="after")
     def _thresholds_in_order(self) -> Self:

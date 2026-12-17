@@ -12,6 +12,10 @@ a) an unavailable signal's weight is shared among the others in proportion to th
 b) two signals more than 0.5 apart send it to a person, whatever the total;
 c) the weights depend on what raised the alert (``profile_of``).
 
+Fail-safe: acting alone needs all the core evidence (a detection signal, MITRE matches and
+a valid verdict). With any of it missing a person decides. Rule a still fills in the score
+they see, but losing evidence can never raise it into an automatic action.
+
 >= threshold and malicious -> auto; < dismiss threshold and benign -> dismiss; everything
 else -> a person. Thresholds, weights and level scores come from the settings.
 ``score`` is pure; ``decide`` is the graph node around it.
@@ -22,8 +26,9 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
 
 from app.core.config import Settings, get_settings
+from app.mitigation.planner import plan_action
 from app.orchestration.state import IncidentState
-from app.schemas.gate import SIGNALS, Disagreement, GateBreakdown, GateWeights, ProfileName, Signal, SignalName
+from app.schemas.gate import CORE_SIGNALS, SIGNALS, Disagreement, GateBreakdown, GateWeights, ProfileName, Signal, SignalName
 from app.services.history_service import HostHistory, host_history
 
 if TYPE_CHECKING:
@@ -119,11 +124,13 @@ def disagreement_of(values: dict[SignalName, float], limit: float) -> Disagreeme
 
 
 def route(confidence: float | None, is_malicious: bool | None, disagreement: Disagreement | None,
-          settings: Settings) -> tuple[Literal["auto", "human", "dismiss"], str]:
+          missing_core: list[SignalName], settings: Settings) -> tuple[Literal["auto", "human", "dismiss"], str]:
     """The decision and why, in one line. ``confidence`` None = no available signal carries any weight."""
     high, low = settings.CONFIDENCE_THRESHOLD, settings.DISMISS_THRESHOLD
     if is_malicious is None:
         return "human", "the Detective gave no verdict"
+    if missing_core:
+        return "human", f"core evidence is missing ({', '.join(missing_core)}), so the gate does not decide alone"
     if confidence is None:
         return "human", "no available signal carries any weight"
     if disagreement and disagreement.flagged:
@@ -155,6 +162,7 @@ def score(state: IncidentState, history: HostHistory, settings: Settings) -> Gat
     weights = profile_weights(profile, settings)
     used = weights_used(weights, set(values))
     disagreement = disagreement_of(values, settings.GATE_MAX_DISAGREEMENT)
+    missing_core = [n for n in CORE_SIGNALS if n not in values]
     signals = {
         name: Signal(value=None if value is None else round(value, 4), weight=round(used[name], 4),
                      contribution=round(used[name] * (value or 0.0), 4), detail=detail)
@@ -162,12 +170,14 @@ def score(state: IncidentState, history: HostHistory, settings: Settings) -> Gat
     }
     # Rounded before it is compared, so what the analyst reads is what was decided on (0.7999999 is 0.80).
     confidence = round(min(1.0, sum(used[n] * v for n, v in values.items())), 4)
-    decision, reason = route(confidence if any(used.values()) else None, verdict.get("is_malicious"), disagreement, settings)
+    decision, reason = route(confidence if any(used.values()) else None, verdict.get("is_malicious"),
+                             disagreement, missing_core, settings)
     return GateBreakdown(
         signals=signals,
         profile=profile,
         profile_weights=weights,
         disagreement=disagreement,
+        missing_core=missing_core,
         confidence=confidence,
         threshold=settings.CONFIDENCE_THRESHOLD,
         dismiss_threshold=settings.DISMISS_THRESHOLD,
@@ -182,21 +192,23 @@ def score(state: IncidentState, history: HostHistory, settings: Settings) -> Gat
 
 def decide(state: IncidentState, session_factory: "sessionmaker[Session] | None" = None,
            settings: Settings | None = None) -> dict[str, Any]:
-    """Graph node: set confidence, confidence_breakdown and decision."""
+    """Graph node: set confidence, confidence_breakdown and decision, and work out the action's target."""
     from app.db.session import SessionLocal
 
     host = (state.get("alert") or {}).get("host")
-    history = HostHistory(confirmed=0, cleared=0)
-    if host:
-        with (session_factory or SessionLocal)() as db:
-            history = host_history(db, host, exclude=uuid.UUID(state["incident_id"]))
+    with (session_factory or SessionLocal)() as db:
+        history = host_history(db, host, exclude=uuid.UUID(state["incident_id"])) if host else HostHistory(confirmed=0, cleared=0)
+        action, why = plan_action(state, db)
     result = score(state, history, settings or get_settings())
     breakdown = result.model_dump(mode="json")
     return {
         "confidence": result.confidence,
         "confidence_breakdown": breakdown,
         "decision": result.decision,
-        "audit": [*state.get("audit", []), _audit("gate_decision", breakdown)],
+        "action": action.model_dump(mode="json") if action else None,
+        "audit": [*state.get("audit", []), _audit("gate_decision", breakdown),
+                  _audit("action_planned" if action else "no_action_planned",
+                         {"type": action.type if action else None, "target": action.target if action else None, "why": why})],
     }
 
 
