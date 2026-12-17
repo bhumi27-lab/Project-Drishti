@@ -11,7 +11,7 @@ router = APIRouter(prefix="/ws", tags=["websocket"])
 
 @router.websocket("/events")
 async def events(ws: WebSocket, hub: EventHub = Depends(get_hub)) -> None:
-    """Pushes ``{"type": "log" | "alert", "data": {...}}`` as they happen. The client sends nothing."""
+    """Pushes ``{"type": "log" | "alert" | "stage_change" | "approval_needed" | "incident_closed", "data": {...}}`` as they happen. The client sends nothing."""
     await ws.accept()
     queue = hub.subscribe()
 

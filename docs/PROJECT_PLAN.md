@@ -370,7 +370,7 @@ watcher ─► detective ─┬─► confidence_gate ─┬─► bouncer ─�
 | GET/PUT | `/api/v1/settings` | threshold, mitigation mode |
 | POST | `/api/v1/replay/start` / `stop` | start / stop the background replay (`{ speed }`, default 10×) |
 | POST | `/api/v1/replay/scenario` | splice one recorded attack into the stream now (`{ scenario: "T1003.001" }`) |
-| WS | `/api/v1/ws/events` | live events: `log`, `alert`, `stage_change`, `incident_closed`, `approval_needed` |
+| WS | `/api/v1/ws/events` | live events `{type, data}`: `log`, `alert`, `stage_change` (`{incident_id, from, to, at, incident}`; `from` null when opened, `to` `closed` at the end, backwards for a context request), `approval_needed` and `incident_closed` (the incident) |
 
 The frontend `types/` must mirror these schemas exactly (types + mocks move to the new event format in Phase 7).
 
@@ -497,7 +497,7 @@ This gives 3 auto, 2 human and 1 dismiss: every route of the gate is shown by re
 - [x] Replayer honours actions (drops events from blocked IPs, killed processes, isolated hosts): `services/containment_service.py`, dropped events are counted (`dropped` / `events_dropped`), never stored; children found through stored ParentProcessGuid links; live ingest is not filtered; `scripts/release_containment.py` lifts all blocks for the next demo run. Also automatic investigations: `services/investigation_queue.py` (`AUTO_INVESTIGATE`, `_WORKERS`, `_DELAY_SECONDS`)
 - [x] Human review pause/resume via the Approvals API: `api/v1/routes/approvals.py` (`GET` the waiting incidents with a `reason`, `POST` approve / reject / escalate with optional `comment` and `analyst`), `IncidentService.resume`; the decision goes to `approvals`; one decision at a time per incident (PostgreSQL advisory lock), the loser gets 409
 - [x] Audit log on every step: agents write to `IncidentState.audit`, `services/audit_service.py` copies each new entry to `audit_log` after every graph step (actor, event, time it happened, one-line input summary and result, full details), once per entry (`seq`, migration `c7e1a2b94d58`); a `request_review` node records every hand-over to a person; context requests also go to `context_requests`
-- [ ] WebSocket events for stage changes
+- [x] WebSocket events for stage changes: `IncidentService` announces each committed move on `/ws/events`: `stage_change` (`schemas.incident.StageChange`: incident id, from, to, time, the incident) for watcher, detective, gate, human, bouncer and `closed` (the "done" stage, named as in the table and the frontend), `approval_needed` whenever a run ends paused (again after a refused action), `incident_closed` at the end; never twice for one move, and a failing hub never stops an incident. `EventHub.publish` is now safe from worker threads (handed to each client's event loop, order kept). `tests/test_stage_events.py`
 
 ### Phase 7 — Connect frontend to backend
 - [ ] Update `types/` + `mocks/` to the Sysmon event format and the 6 section 8 scenarios (the only frontend change from the Sigma merge)
@@ -649,3 +649,4 @@ Larger local models · more knowledge sources (CVE, threat intel feeds) · advan
 | 2026-12-17 | 6 | Item 5: the replayer drops events from blocked IPs, isolated hosts and killed processes with their descendants (counted, never stored; `scripts/release_containment.py` lifts them). Plus automatic investigations: one per alert after it goes quiet, a queue of 1 worker, durable across restarts, LLM health check first, failures end with a person; 549 backend tests pass |
 | 2026-12-17 | 6 | Item 6: Approvals API: pending list with the reason each incident waits, approve / reject / escalate resumes the checkpointed graph (approval -> Bouncer at once, refused -> back to the queue with the reason), stored in `approvals`; per-incident advisory lock so two analysts or a worker never decide the same incident twice; 559 backend tests pass |
 | 2026-12-17 | 6 | Item 7: audit log on every step: each graph node writes an entry, copied to `audit_log` after every step with who (agent, analyst, orchestrator, operator), what, when, input summary and result, never twice; tested on every route (auto, dismiss, human, context loop, LLM down, refused action) against the graph's own history; 568 backend tests pass |
+| 2026-12-17 | 6 | Item 8: WebSocket stage events (`stage_change` with incident id, from and to, `approval_needed`, `incident_closed`) on every route (auto, dismiss, human, context loop, LLM down, refused action, automatic investigations) and over the real socket; thread-safe `EventHub`; 579 backend tests pass |

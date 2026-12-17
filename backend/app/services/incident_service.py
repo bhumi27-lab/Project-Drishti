@@ -3,7 +3,14 @@
 The graph's checkpoint is the truth while an incident is in progress; the
 ``investigations`` row is the readable copy the API lists, refreshed after every step.
 The row id is also the graph's thread id.
+
+Every move is also announced on the WebSocket (``/api/v1/ws/events``), after it is
+committed: ``stage_change`` when the stage changes (``from`` None when the incident is
+opened, ``closed`` at the end), ``approval_needed`` when it pauses for a person and
+``incident_closed`` when it ends. Announcing is best effort: it never stops the incident.
 """
+
+import logging
 
 import uuid
 from collections.abc import Iterator
@@ -23,7 +30,10 @@ from app.agents.human_review import waiting_reason
 from app.orchestration.state import new_incident_state
 from app.schemas.approval import Review
 from app.services.audit_service import record, record_trail
-from app.schemas.incident import IncidentOut, IncidentStatus, ProposedAction, Stage
+from app.services.event_hub import EventHub
+from app.schemas.incident import IncidentOut, IncidentStatus, ProposedAction, Stage, StageChange
+
+log = logging.getLogger(__name__)
 
 # What the dashboard shows while a node is the next one to run.
 STAGE_OF_NODE: dict[str, Stage] = {
@@ -82,9 +92,22 @@ def outcome_of(values: dict[str, Any]) -> IncidentStatus:
 
 
 class IncidentService:
-    def __init__(self, session_factory: "sessionmaker[Session]", graph: Any) -> None:
+    def __init__(self, session_factory: "sessionmaker[Session]", graph: Any, hub: EventHub | None = None) -> None:
         self._session_factory = session_factory
         self._graph = graph
+        self._hub = hub  # None: nothing is announced (most tests)
+
+    def _announce(self, event_type: str, data: IncidentOut | StageChange) -> None:
+        if self._hub is None:
+            return
+        try:
+            self._hub.publish(event_type, data)
+        except Exception:  # the incident has moved on whether or not anyone hears about it
+            log.exception("could not announce %s for incident %s", event_type, getattr(data, "id", None) or getattr(data, "incident_id", None))
+
+    def _announce_move(self, before: Stage | None, out: IncidentOut) -> None:
+        if out.stage != before:
+            self._announce("stage_change", StageChange(incident_id=out.id, from_=before, to=out.stage, at=datetime.now(UTC), incident=out))
 
     @staticmethod
     def _config(incident_id: uuid.UUID) -> dict[str, Any]:
@@ -100,17 +123,26 @@ class IncidentService:
             alert = db.get(Alert, alert_id)
             if alert is None:
                 raise LookupError(f"alert {alert_id} does not exist")
-            db.execute(
+            new_id = db.scalar(
                 insert(Investigation)
                 .values(id=uuid.uuid4(), alert_id=alert.id, stage="watcher", status="open", severity=alert.severity,
                         summary=f"{alert.rule_title} on {alert.host}", technique_id=alert.technique_id,
                         technique_name=alert.technique_name)
                 .on_conflict_do_nothing(index_elements=["alert_id"])
+                .returning(Investigation.id)
             )
             if alert.status == "new":
                 alert.status = "investigating"
             db.commit()
+            if new_id is not None:
+                self._announce_opened(db, new_id)
+                return new_id
             return db.scalars(select(Investigation.id).where(Investigation.alert_id == alert_id)).one()
+
+    def _announce_opened(self, db: Session, incident_id: uuid.UUID) -> None:
+        if self._hub is not None:
+            rec = db.get_one(Investigation, incident_id)
+            self._announce_move(None, incident_out(rec, db.get_one(Alert, rec.alert_id).host))
 
     def open_new(self, alert_id: uuid.UUID) -> uuid.UUID | None:
         """Like ``open``, but only if the alert had no incident yet: the new id, or None. Never two for one alert."""
@@ -132,6 +164,8 @@ class IncidentService:
                 record(db, "orchestrator", "queued", investigation_id=new_id, input_summary=f"alert {alert.id}: {alert.rule_title} on {alert.host}",
                        result="investigation opened automatically")
             db.commit()
+            if new_id is not None:
+                self._announce_opened(db, new_id)
             return new_id
 
     def unfinished(self) -> list[uuid.UUID]:
@@ -245,7 +279,10 @@ class IncidentService:
         # durability="sync": a step is on disk before the next one starts
         for _ in self._graph.stream(graph_input, self._config(incident_id), stream_mode="updates", durability="sync"):
             self._sync(incident_id)
-        return self._sync(incident_id)
+        snap = self._sync(incident_id)
+        if is_waiting(snap) and self._hub is not None:  # this run ended in a pause: a person is needed (again)
+            self._announce("approval_needed", self.get(incident_id))
+        return snap
 
     def _sync(self, incident_id: uuid.UUID) -> StateSnapshot:
         """Copy the graph's state to the ``investigations`` row."""
@@ -255,6 +292,7 @@ class IncidentService:
         finished = not snap.next
         with self._session_factory() as db:
             rec = db.get_one(Investigation, incident_id)
+            before: Stage = rec.stage  # type: ignore[assignment]
             record_trail(db, incident_id, values.get("audit") or [])  # every step on the record, once
             rec.state = values
             rec.stage = "closed" if finished else STAGE_OF_NODE[snap.next[0]]
@@ -265,11 +303,17 @@ class IncidentService:
                 rec.confidence, rec.confidence_breakdown = values["confidence"], values["confidence_breakdown"]
             if finished or is_waiting(snap) or rec.stage == "bouncer":  # decided; before that the state only holds a default
                 rec.decision = values["decision"]
-            if finished and rec.closed_at is None:
+            closing = finished and rec.closed_at is None
+            if closing:
                 rec.status = outcome_of(values)
                 rec.closed_at = datetime.now(UTC)
                 db.get_one(Alert, rec.alert_id).status = "closed"
             db.commit()
+            if self._hub is not None and (rec.stage != before or closing):
+                out = incident_out(rec, db.get_one(Alert, rec.alert_id).host)
+                self._announce_move(before, out)
+                if closing:
+                    self._announce("incident_closed", out)
         return snap
 
 
@@ -280,4 +324,6 @@ def get_incident_service() -> IncidentService:
     from app.orchestration.checkpointer import get_checkpointer
     from app.orchestration.graph import default_graph
 
-    return IncidentService(SessionLocal, default_graph(get_checkpointer(), SessionLocal))
+    from app.services.event_hub import get_hub
+
+    return IncidentService(SessionLocal, default_graph(get_checkpointer(), SessionLocal), get_hub())

@@ -34,3 +34,18 @@ class IncidentOut(BaseModel):
     created_at: AwareDatetime
     closed_at: AwareDatetime | None = None
     reason: str | None = None  # while it waits for a person: why (gate decision, refused action, LLM down, ...)
+
+
+class StageChange(BaseModel):
+    """WebSocket ``stage_change``: the incident moved to another stage (``from`` is None when it is opened).
+
+    ``closed`` is the end ("done"); an incident can also go back, e.g. detective -> watcher for more context.
+    """
+
+    model_config = {"populate_by_name": True, "serialize_by_alias": True}
+
+    incident_id: str
+    from_: Stage | None = Field(alias="from")
+    to: Stage
+    at: AwareDatetime
+    incident: IncidentOut
