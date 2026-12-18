@@ -5,6 +5,7 @@ import { formatCount } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import type { AgentId, Stats } from '@/types'
 import { PipelinePulses } from './PipelinePulses'
+import { useStageFlash } from './useStageFlash'
 
 const CAPTION: Record<AgentId, string> = {
   watcher: 'alerts',
@@ -13,9 +14,13 @@ const CAPTION: Record<AgentId, string> = {
   bouncer: 'actions',
 }
 
-/** The four agents left to right, with 24 h counts. Agents holding an incident right now pulse. */
+/**
+ * The four agents left to right, with 24 h counts. An agent pulses while it holds an incident (stats)
+ * and briefly whenever a live `stage_change` reaches it.
+ */
 export function PipelineStrip({ stats }: { stats?: Stats }) {
   const waiting = stats?.pipeline.human.active ?? 0
+  const flash = useStageFlash()
 
   return (
     <section aria-label="Pipeline" className="rounded-2xl border border-border/70 bg-card/40 px-4 py-6 sm:px-6">
@@ -27,7 +32,7 @@ export function PipelineStrip({ stats }: { stats?: Stats }) {
         <PipelinePulses />
         {STAGES.map((s) => {
           const c = stats?.pipeline[s.id]
-          const busy = (c?.active ?? 0) > 0
+          const busy = (c?.active ?? 0) > 0 || flash.has(s.id)
           return (
             <li key={s.id} className="relative flex flex-col items-center text-center">
               <span className={cn('relative grid size-14 place-items-center rounded-2xl bg-surface ring-1', busy ? 'ring-primary/70' : 'ring-border')}>
