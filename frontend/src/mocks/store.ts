@@ -1,8 +1,9 @@
 // In-memory backend (request/response half). Only lib/api.ts should import this.
 import type {
   Action, Alert, AlertQuery, ApprovalRequest, Incident, IncidentDetail, IncidentQuery, Log, LogQuery, Page, ReplayRun, ReplayScenario, ReplayStatus,
-  ScenarioId, Settings, Stats,
+  ScenarioId, Settings, Stage, Stats,
 } from '@/types'
+import { ApiError } from '@/lib/errors'
 import { db } from './db'
 import { emit, inject } from './emitter'
 import { resolve, toSummary } from './pipeline'
@@ -37,7 +38,7 @@ export function listIncidents({ status }: IncidentQuery = {}): Incident[] {
 
 export function getIncident(id: string): IncidentDetail {
   const inc = db.incidents.find((i) => i.id === id)
-  if (!inc) throw new Error(`Incident ${id} not found`)
+  if (!inc) throw new ApiError(404, 'incident not found')
   return inc
 }
 
@@ -48,11 +49,15 @@ export function listApprovals(): Incident[] {
 
 export function decide(id: string, { decision, comment, analyst }: ApprovalRequest): Incident {
   const inc = getIncident(id)
-  if (inc.stage !== 'human') throw new Error(`409 incident ${id} is not waiting for a review`)
+  if (inc.stage !== 'human' || inc.status !== 'open') {
+    throw new ApiError(409, 'this incident is not waiting for a decision (already decided, or still running)')
+  }
   const outcome = ({ approve: 'approved', reject: 'rejected', escalate: 'escalated' } as const)[decision]
   resolve(db, inc, outcome, analyst ?? 'analyst', comment ?? null, Date.now())
+  // Announced as the backend does: an approval passes the Bouncer on its way to closed.
   const now = new Date().toISOString()
-  emit({ type: 'stage_change', data: { incident_id: inc.id, from: 'human', to: 'closed', at: now, incident: toSummary(inc) } })
+  const hops: [Stage, Stage][] = outcome === 'approved' ? [['human', 'bouncer'], ['bouncer', 'closed']] : [['human', 'closed']]
+  for (const [from, to] of hops) emit({ type: 'stage_change', data: { incident_id: inc.id, from, to, at: now, incident: toSummary(inc) } })
   emit({ type: 'incident_closed', data: toSummary(inc) })
   return toSummary(inc)
 }

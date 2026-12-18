@@ -7,19 +7,23 @@ export function useApprovals() {
   return useQuery({ queryKey: qk.approvals, queryFn: () => api.approvals() })
 }
 
-/** Approve / reject / escalate. Drops the card from the queue at once, then refreshes everything it touches. */
+/** Still in the queue: paused for a person. After an approval that means the Bouncer refused the action. */
+export const isWaiting = (i: Incident) => i.stage === 'human' && i.status === 'open'
+
+/**
+ * Approve / reject / escalate. The server resumes the paused graph before it answers, and the answer is
+ * the incident afterwards: closed and gone from the queue, or still waiting with the Bouncer's reason.
+ * Nothing is removed before that answer, so a failure is shown on the card that caused it.
+ */
 export function useDecide() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: ({ id, decision }: { id: string; decision: ApprovalDecision }) => api.decide(id, { decision }),
-    onMutate: async ({ id }) => {
-      await qc.cancelQueries({ queryKey: qk.approvals })
-      const prev = qc.getQueryData<Incident[]>(qk.approvals)
-      qc.setQueryData<Incident[]>(qk.approvals, (old) => old?.filter((i) => i.id !== id))
-      return { prev }
-    },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.prev) qc.setQueryData(qk.approvals, ctx.prev)
+    onSuccess: (inc) => {
+      qc.setQueryData<Incident[]>(qk.approvals, (list) =>
+        list && (isWaiting(inc) ? list.map((i) => (i.id === inc.id ? inc : i)) : list.filter((i) => i.id !== inc.id)),
+      )
+      qc.setQueryData<Incident[]>(qk.incidents(), (list) => list?.map((i) => (i.id === inc.id ? inc : i)))
     },
     onSettled: (_data, _err, { id }) => {
       for (const key of [qk.approvals, qk.stats, qk.incident(id), ['incidents'], ['alerts'], qk.actions]) {

@@ -1,27 +1,59 @@
-import { ArrowUpRight, Check, X } from 'lucide-react'
+import { ArrowUpRight, Check, Loader2, X, type LucideIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { statusOf } from '@/lib/errors'
 import { cn } from '@/lib/utils'
 import type { ApprovalDecision } from '@/types'
-import { useDecide } from './hooks'
+import { isWaiting, useDecide } from './hooks'
+
+const BUTTONS: { decision: ApprovalDecision; label: string; icon: LucideIcon; variant: 'default' | 'outline' | 'ghost'; className?: string }[] = [
+  { decision: 'approve', label: 'Approve', icon: Check, variant: 'default' },
+  { decision: 'reject', label: 'Reject', icon: X, variant: 'outline' },
+  { decision: 'escalate', label: 'Escalate', icon: ArrowUpRight, variant: 'ghost', className: 'text-text-muted' },
+]
+
+function failure(err: unknown): string {
+  switch (statusOf(err)) {
+    case 409:
+      return 'Already handled, or still running.'
+    case 404:
+      return 'This incident no longer exists.'
+    case 0:
+      return "Can't reach the backend."
+    default:
+      return "Couldn't save. Try again."
+  }
+}
 
 /** Approve / Reject / Escalate for one pending incident. Used on Approvals and on the Investigation page. */
 export function ApprovalActions({ incidentId, className }: { incidentId: string; className?: string }) {
   const decide = useDecide()
-  const go = (decision: ApprovalDecision) => decide.mutate({ id: incidentId, decision })
-  const busy = decide.isPending
+  const chosen = decide.isPending ? decide.variables.decision : null
+  const refused = decide.isSuccess && isWaiting(decide.data)
+  const note = decide.isError ? failure(decide.error) : refused ? 'The Bouncer refused the action.' : null
 
   return (
     <div className={cn('flex flex-wrap gap-2', className)}>
-      <Button onClick={() => go('approve')} disabled={busy} className="h-9 px-3">
-        <Check data-icon="inline-start" /> Approve
-      </Button>
-      <Button variant="outline" onClick={() => go('reject')} disabled={busy} className="h-9 px-3">
-        <X data-icon="inline-start" /> Reject
-      </Button>
-      <Button variant="ghost" onClick={() => go('escalate')} disabled={busy} className="h-9 px-3 text-text-muted">
-        <ArrowUpRight data-icon="inline-start" /> Escalate
-      </Button>
-      {decide.isError && <p className="w-full text-xs text-warning">Couldn't save. Try again.</p>}
+      {BUTTONS.map(({ decision, label, icon: Icon, variant, className: extra }) => (
+        <Button
+          key={decision}
+          variant={variant}
+          onClick={() => decide.mutate({ id: incidentId, decision })}
+          disabled={decide.isPending}
+          className={cn('h-9 px-3', extra)}
+        >
+          {chosen === decision ? (
+            <Loader2 data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
+          ) : (
+            <Icon data-icon="inline-start" />
+          )}
+          {label}
+        </Button>
+      ))}
+      {note && (
+        <p role="status" className="w-full text-xs text-warning">
+          {note}
+        </p>
+      )}
     </div>
   )
 }

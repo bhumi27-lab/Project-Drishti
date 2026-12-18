@@ -183,3 +183,48 @@ def test_a_worker_does_not_run_an_incident_someone_is_deciding(saver) -> None:
             svc.run(incident)
     with SessionLocal() as db:
         assert db.get(Investigation, incident).stage == "human"
+
+
+def _until(ws, last: str, limit: int = 12) -> list[dict]:
+    got: list[dict] = []
+    while not got or got[-1]["type"] != last:
+        assert len(got) < limit, got
+        got.append(ws.receive_json())
+    return got
+
+
+def test_what_the_dashboard_does_approve_over_http_with_the_socket_open(api, svc, hub) -> None:
+    """Phase 7 item 4: the UI's path. POST resumes the graph; the socket tells every open page; the detail shows the trail."""
+    svc._hub = hub  # the hub /ws/events uses in tests
+    incident = waiting(svc)
+    assert [i["id"] for i in api.get(URL).json()] == [str(incident)]
+    with api.websocket_connect("/api/v1/ws/events") as ws:
+        out = api.post(f"{URL}/{incident}", json={"decision": "approve"}).json()
+        got = _until(ws, "incident_closed")
+    assert (out["stage"], out["status"]) == ("closed", "approved")
+    assert [(m["data"]["from"], m["data"]["to"]) for m in got if m["type"] == "stage_change"] == [("human", "bouncer"), ("bouncer", "closed")]
+    assert got[-1]["data"]["id"] == str(incident) and got[-1]["data"]["status"] == "approved"
+    assert api.get(URL).json() == []
+    d = api.get(f"/api/v1/incidents/{incident}").json()
+    assert [(a["decision"], a["analyst"]) for a in d["approvals"]] == [("approve", "analyst")]
+    assert [(a["type"], a["target"], a["executed_by"], a["success"]) for a in d["actions"]] == [("isolate_host", "ws1", "analyst", True)]
+    assert "reviewed" in [a["event"] for a in d["audit"]]
+
+
+def test_what_the_dashboard_does_when_the_bouncer_refuses(client, saver, hub) -> None:
+    strict = Settings(_env_file=None, POSTGRES_USER="x", POSTGRES_PASSWORD="x", POSTGRES_DB="x_test", HOST_ALLOWLIST="ws1")
+    svc = make_service(saver, bouncer=lambda s: respond(s, settings=strict))
+    svc._hub = hub
+    app.dependency_overrides[get_incident_service] = lambda: svc
+    try:
+        incident = waiting(svc)
+        with client.websocket_connect("/api/v1/ws/events") as ws:
+            out = client.post(f"{URL}/{incident}", json={"decision": "approve"}).json()
+            got = _until(ws, "approval_needed")
+        assert (out["stage"], out["status"]) == ("human", "open") and "allowlist" in out["reason"]
+        assert [m["data"]["to"] for m in got if m["type"] == "stage_change"][-1] == "human"
+        assert got[-1]["data"]["reason"] == out["reason"]  # every open page sees why it is back
+        (action,) = client.get(f"/api/v1/incidents/{incident}").json()["actions"]
+        assert action["success"] is False
+    finally:
+        app.dependency_overrides.pop(get_incident_service, None)

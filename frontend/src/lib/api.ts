@@ -6,18 +6,23 @@ import type {
 } from '@/types'
 import { withIncident } from './adapters'
 import { API_BASE, USE_MOCKS } from './constants'
+import { ApiError } from './errors'
 
 type Store = typeof import('@/mocks/store')
 
 async function http<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}/api/v1${path}`, {
-    ...init,
-    headers: { 'Content-Type': 'application/json', ...init?.headers },
-  })
+  let res: Response
+  try {
+    res = await fetch(`${API_BASE}/api/v1${path}`, {
+      ...init,
+      headers: { 'Content-Type': 'application/json', ...init?.headers },
+    })
+  } catch {
+    throw new ApiError(0, 'the backend could not be reached')
+  }
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { detail?: unknown } | null
-    const detail = typeof body?.detail === 'string' ? body.detail : res.statusText
-    throw new Error(`${res.status} ${detail}`)
+    throw new ApiError(res.status, typeof body?.detail === 'string' ? body.detail : res.statusText)
   }
   return res.json() as Promise<T>
 }
