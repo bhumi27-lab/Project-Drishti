@@ -1,8 +1,11 @@
 """Search stored alerts (the ``alerts`` table)."""
 
+import uuid
+
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.db.investigation_models import Investigation
 from app.db.live_models import Alert
 
 
@@ -29,3 +32,11 @@ def list_alerts(
     if detection:
         stmt = stmt.where(Alert.detection == detection)
     return list(db.scalars(stmt.order_by(Alert.last_seen.desc(), Alert.id).limit(limit)).all())
+
+
+def incident_ids(db: Session, alert_ids: list[uuid.UUID]) -> dict[uuid.UUID, uuid.UUID]:
+    """alert id -> its investigation id, for the alerts that have one (at most one each)."""
+    if not alert_ids:
+        return {}
+    rows = db.execute(select(Investigation.alert_id, Investigation.id).where(Investigation.alert_id.in_(alert_ids)))
+    return {alert_id: incident_id for alert_id, incident_id in rows}

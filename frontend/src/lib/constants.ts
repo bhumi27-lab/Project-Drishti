@@ -14,7 +14,7 @@ export const STAGES: { id: AgentId; label: string; verb: string }[] = [
 
 export const API_BASE = import.meta.env.VITE_API_URL ?? 'http://localhost:8000'
 /**
- * Default true: everything runs on mocks. Set VITE_USE_MOCKS=false and ONLY Logs, Alerts and the
- * Settings replay use the real API and WebSocket; every other page stays on mocks for now.
+ * Default true: everything runs on mocks (offline demos). Set VITE_USE_MOCKS=false and every page uses
+ * the real API and WebSocket (settings stay read-only until Phase 7 item 5).
  */
 export const USE_MOCKS = import.meta.env.VITE_USE_MOCKS !== 'false'

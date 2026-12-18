@@ -360,19 +360,19 @@ watcher ─► detective ─┬─► confidence_gate ─┬─► bouncer ─�
 | GET | `/health` | status of db, chroma, the configured LLM provider |
 | POST | `/api/v1/logs/ingest` | ingest one or many events (`NormalizedEvent` or raw Sysmon XML) |
 | GET | `/api/v1/logs` | list/search logs (`q`, `host`, `event_id`, `scenario`, `alert_id`, `limit`) |
-| GET | `/api/v1/alerts` | list alerts |
-| GET | `/api/v1/incidents` | list incidents |
-| GET | `/api/v1/incidents/{id}` | full investigation detail |
+| GET | `/api/v1/alerts` | list alerts (each with `incident_id` once an investigation is open) |
+| GET | `/api/v1/incidents` | list incidents, newest first (`status`, `limit`) |
+| GET | `/api/v1/incidents/{id}` | full investigation detail: alert, verdict, MITRE matches, gate breakdown, context requests, related events, actions, approvals, audit trail |
 | GET | `/api/v1/approvals` | pending approvals |
 | POST | `/api/v1/approvals/{id}` | approve / reject / escalate (`{decision, comment?, analyst?}`); resumes the paused graph and returns the incident afterwards (409 if it is not waiting or is being decided) |
-| GET | `/api/v1/actions` | mitigation history |
-| GET | `/api/v1/stats` | dashboard tiles + chart data |
-| GET/PUT | `/api/v1/settings` | threshold, mitigation mode |
+| GET | `/api/v1/actions` | mitigation history, refused attempts included |
+| GET | `/api/v1/stats` | dashboard tiles + chart data for the last 24 hourly buckets on the viewer's clock (`tz_offset_minutes` = JS `getTimezoneOffset()`) |
+| GET/PUT | `/api/v1/settings` | threshold, mitigation mode (GET since Phase 7 item 2, PUT in item 5) |
 | POST | `/api/v1/replay/start` / `stop` | start / stop the background replay (`{ speed }`, default 10×) |
 | POST | `/api/v1/replay/scenario` | splice one recorded attack into the stream now (`{ scenario: "T1003.001" }`) |
 | WS | `/api/v1/ws/events` | live events `{type, data}`: `log`, `alert`, `stage_change` (`{incident_id, from, to, at, incident}`; `from` null when opened, `to` `closed` at the end, backwards for a context request), `approval_needed` and `incident_closed` (the incident) |
 
-The frontend `types/` mirror these schemas exactly (`domain.ts`, `api.ts`, `events.ts`; done in Phase 7 item 1). `Alert.incident_id` and the `/incidents` detail are what Phase 7 item 2 adds to the API.
+The frontend `types/` mirror these schemas exactly (`domain.ts`, `api.ts`, `events.ts`; done in Phase 7 item 1). Phase 7 item 2 added `Alert.incident_id`, the `/incidents` list and detail, `/actions`, `/stats` and `GET /settings`.
 
 ### 7.6 Common event format
 
@@ -504,7 +504,7 @@ This gives 3 auto, 2 human and 1 dismiss: every route of the gate is shown by re
 
 ### Phase 7 — Connect frontend to backend
 - [x] Update `types/` + `mocks/` to the Sysmon event format and the 6 section 8 scenarios (the only frontend change from the Sigma merge): `types/` mirror the backend (`LogOut`, `AlertOut` + rule hits, `IncidentOut` with `host` and `reason`, `MitreMatch`, the verdict, `GateBreakdown`, process chains, `ActionOut` with `kill_process` / `isolate_host`, audit rows with input summary and result, `StageChange`, replay status). Mocks play the real recorded events: `scripts/export_mock_events.py` writes `mocks/data/sysmon.json` from `data/replay` (each scenario's alert events, a sample of the rest of the slice, the parent chain, 178 background events; messages from the backend's `describe_event`). `mocks/gate.ts` is the gate's `score()` (profiles, redistribution, disagreement guard, core-evidence fail-safe) and gives the measured Phase 6 scores exactly; T1003.001 (LLM 0.95) and T1033 (benign 0.90) use surer verdicts so the offline demo shows auto and dismiss, the rest go to a person as measured. Settings drop the old simulator (the replay card works offline too); Logs filter by event type
-- [ ] Replace mocks with API + WebSocket (keep mocks behind a `VITE_USE_MOCKS` flag for offline demos)
+- [x] Replace mocks with API + WebSocket (keep mocks behind a `VITE_USE_MOCKS` flag for offline demos): new read endpoints `GET /incidents` (`status`, `limit`), `GET /incidents/{id}` (alert, verdict, MITRE matches, gate breakdown, context requests, related events, actions, approvals, audit; stored state that no longer fits its schema is left out and logged, never a 500), `GET /actions`, `GET /stats` (24 hourly buckets on the viewer's clock via `tz_offset_minutes`), `GET /settings`; alerts carry `incident_id` (API and the Watcher's `alert` events). With `VITE_USE_MOCKS=false` every call in `lib/api.ts` and every live event comes from the backend (no mock emitter alongside); settings stay read-only there until item 5. Mocks stay the default for offline demos
 - [ ] Live pipeline strip driven by real `stage_change` events
 - [ ] Approve/Reject from the UI resumes the graph
 - [ ] Settings page changes threshold + mitigation mode; simulator controls call `/replay/*`
@@ -655,3 +655,4 @@ Larger local models · more knowledge sources (CVE, threat intel feeds) · advan
 | 2026-12-17 | 6 | Item 8: WebSocket stage events (`stage_change` with incident id, from and to, `approval_needed`, `incident_closed`) on every route (auto, dismiss, human, context loop, LLM down, refused action, automatic investigations) and over the real socket; thread-safe `EventHub`; 579 backend tests pass |
 | 2026-12-17 | 6 | Phase 6 done. End-to-end per scenario on replay data (real Watcher, Isolation Forest, queue, full graph, fake analyst): on the default config every scenario goes to a person (T1003.001 0.7947, T1033 0.46; not the auto / dismiss section 8 proposed); a surer verdict shows the auto path (host isolated, a second replay fully dropped) and the dismiss path; 594 backend tests pass |
 | 2026-12-17 | 7 | Item 1: frontend `types/` mirror the backend schemas; mocks replay the real Sysmon events of the 6 section 8 scenarios (`scripts/export_mock_events.py`), with the real gate formula (`mocks/gate.ts`, matches the Phase 6 scores); every page updated (host instead of IP, Sysmon log lines, gate breakdown with weights used and reason, process chains, new action types, audit summaries); frontend builds and lints; 594 backend tests pass |
+| 2026-12-18 | 7 | Item 2: frontend runs fully on the real API and WebSocket with `VITE_USE_MOCKS=false` (mocks stay the default); new `/incidents`, `/incidents/{id}`, `/actions`, `/stats`, `GET /settings` read endpoints in `services/incident_views.py`, alerts name their incident; 605 backend tests (604 passed; `test_replayed_events_arrive_on_the_websocket_in_order` is an existing teardown race in the test client, 1 in 30 runs before this change too, passes on rerun); frontend builds and lints |

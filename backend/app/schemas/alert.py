@@ -45,9 +45,10 @@ class AlertOut(BaseModel):
     scenario: str | None
     rule_hits: list[RuleHitOut]  # every rule that fed this alert
     mitre_hints: list[str]  # technique ids those rules point at (a hint for the Detective, not a verdict)
+    incident_id: UUID | None = None  # its investigation, once one is open
 
     @classmethod
-    def from_record(cls, rec: Alert) -> "AlertOut":
+    def from_record(cls, rec: Alert, incident_id: UUID | None = None) -> "AlertOut":
         return cls(
             id=rec.id,
             created_at=rec.created_at,
@@ -68,6 +69,7 @@ class AlertOut(BaseModel):
             scenario=rec.scenario,
             rule_hits=[RuleHitOut.model_validate(h) for h in rec.rule_hits],
             mitre_hints=list(rec.mitre_hints),
+            incident_id=incident_id,
         )
 
 

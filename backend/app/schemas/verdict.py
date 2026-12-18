@@ -50,3 +50,26 @@ class DetectiveVerdict(BaseModel):
 def verdict_json_schema() -> dict[str, Any]:
     """JSON schema for providers that can constrain their output to it (Ollama ``format``)."""
     return DetectiveVerdict.model_json_schema()
+
+
+class VerdictOut(BaseModel):
+    """``IncidentState.llm_verdict`` for the API: the verdict (absent when the LLM gave none) and how it went."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    technique_id: str | None = None
+    technique_name: str | None = None
+    is_malicious: bool | None = None
+    confidence: float | None = None
+    reasoning: str | None = None
+    suggested_action: SuggestedAction | None = None
+    needs_more_context: bool | None = None
+    context_query: dict[str, Any] | None = None
+    agrees_with_hint: bool | None = None
+    route: Literal["gate", "human", "context"]
+    reason: str | None = None
+    provider: str | None = None
+    model: str | None = None
+    attempts: int = 0
+    latency_ms: float = 0
+    errors: list[str] = []

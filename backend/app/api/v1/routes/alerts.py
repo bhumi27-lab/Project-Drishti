@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.db.live_models import Alert
 from app.db.session import get_db
 from app.schemas.alert import AlertOut, AlertStatus, Severity
-from app.services.alert_service import list_alerts
+from app.services.alert_service import incident_ids, list_alerts
 
 router = APIRouter(prefix="/alerts", tags=["alerts"])
 
@@ -26,7 +26,8 @@ def get_alerts(
 ) -> list[AlertOut]:
     """Alerts raised by the Watcher, newest first."""
     rows = list_alerts(db, severity=severity, status=status, host=host or None, technique=technique, detection=detection, limit=limit)
-    return [AlertOut.from_record(r) for r in rows]
+    linked = incident_ids(db, [r.id for r in rows])
+    return [AlertOut.from_record(r, incident_id=linked.get(r.id)) for r in rows]
 
 
 @router.get("/{alert_id}", response_model=AlertOut)
@@ -37,4 +38,4 @@ def get_alert(alert_id: str, db: Session = Depends(get_db)) -> AlertOut:
         rec = None
     if rec is None:
         raise HTTPException(status_code=404, detail="alert not found")
-    return AlertOut.from_record(rec)
+    return AlertOut.from_record(rec, incident_id=incident_ids(db, [rec.id]).get(rec.id))

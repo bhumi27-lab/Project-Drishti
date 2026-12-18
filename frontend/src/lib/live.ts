@@ -1,6 +1,6 @@
 // Live events (/api/v1/ws/events). One connection for the whole app; components
-// listen through useLiveEvent. The mock emitter stands in for the socket. With VITE_USE_MOCKS=false
-// the real socket supplies "log" and "alert" events, and the emitter keeps feeding every other kind.
+// listen through useLiveEvent. With VITE_USE_MOCKS=false that is the real socket; otherwise the mock
+// emitter stands in for it (offline demos). Never both: their incidents would not match.
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import type { LiveEvent } from '@/types'
 import { fromApiMessage } from './adapters'
@@ -21,21 +21,19 @@ const dispatch = (e: LiveEvent) => {
   for (const h of handlers) h(e)
 }
 
-/** Mock stream. In live mode it must not produce the kinds the real socket owns. */
+/** Mock stream (offline demos only). */
 function connectMocks(): () => void {
   let unsubscribe = () => {}
   let cancelled = false
   void import('@/mocks/emitter').then((m) => {
     if (cancelled) return
-    unsubscribe = m.subscribe((e) => {
-      if (USE_MOCKS || (e.type !== 'log' && e.type !== 'alert')) dispatch(e)
-    })
-    if (USE_MOCKS) setConnected(true)
+    unsubscribe = m.subscribe(dispatch)
+    setConnected(true)
   })
   return () => {
     cancelled = true
     unsubscribe()
-    if (USE_MOCKS) setConnected(false)
+    setConnected(false)
   }
 }
 
@@ -71,15 +69,7 @@ function connectSocket(): () => void {
   }
 }
 
-function connect(): () => void {
-  const stopMocks = connectMocks()
-  if (USE_MOCKS) return stopMocks
-  const stopSocket = connectSocket()
-  return () => {
-    stopMocks()
-    stopSocket()
-  }
-}
+const connect = (): (() => void) => (USE_MOCKS ? connectMocks() : connectSocket())
 
 /** Mount once (AppLayout). Opens the stream while the app shell is on screen. */
 export function useLiveConnection() {

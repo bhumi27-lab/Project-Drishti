@@ -96,3 +96,14 @@ class ContextResult(BaseModel):
     events: list[ContextEvent]
     chains: list[ProcessChain]
     summary: str  # one line, for the audit entry and context_requests.result_summary
+
+
+class ContextRequestOut(BaseModel):
+    """One Detective -> Watcher request (table ``context_requests``)."""
+
+    id: str
+    incident_id: str
+    requested_by: str
+    query: dict  # ContextQuery as the Detective asked it
+    result_summary: str
+    created_at: AwareDatetime

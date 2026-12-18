@@ -27,6 +27,7 @@ export function useLiveCache() {
       case 'stage_change':
         qc.setQueryData<Incident[]>(qk.incidents(), (list) => list && upsert(list, e.data.incident))
         refresh(qk.stats, qk.incident(e.data.incident.id))
+        if (e.data.from === null) refresh(['alerts']) // the alert now links to its investigation
         break
       case 'approval_needed':
       case 'incident_closed':

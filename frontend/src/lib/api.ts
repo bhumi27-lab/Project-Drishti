@@ -1,7 +1,8 @@
-// The only data entry point for the UI. Mock store by default; with VITE_USE_MOCKS=false logs, alerts
-// and the replay calls go to the real /api/v1. Everything else stays on mocks until Phase 7 item 2.
+// The only data entry point for the UI. Mock store by default (offline demos); with VITE_USE_MOCKS=false
+// every call goes to the real /api/v1.
 import type {
-  Alert, AlertQuery, ApprovalRequest, IncidentQuery, Log, LogQuery, Page, ReplayRun, ReplayScenario, ReplayStatus, ScenarioId, Settings,
+  Action, Alert, AlertQuery, ApprovalRequest, Incident, IncidentDetail, IncidentQuery, Log, LogQuery, Page, ReplayRun, ReplayScenario,
+  ReplayStatus, ScenarioId, Settings, Stats,
 } from '@/types'
 import { withIncident } from './adapters'
 import { API_BASE, USE_MOCKS } from './constants'
@@ -13,7 +14,11 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: { 'Content-Type': 'application/json', ...init?.headers },
   })
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { detail?: unknown } | null
+    const detail = typeof body?.detail === 'string' ? body.detail : res.statusText
+    throw new Error(`${res.status} ${detail}`)
+  }
   return res.json() as Promise<T>
 }
 
@@ -36,22 +41,23 @@ async function mock<T>(fn: (store: Store) => T): Promise<T> {
 
 const post = (body: unknown, method = 'POST'): RequestInit => ({ method, body: JSON.stringify(body) })
 
+/** Settings can only be read from the server until Phase 7 item 5 adds PUT /settings. */
+const readOnlySettings = (): Promise<Settings> => Promise.reject(new Error('Changing settings on the server comes in Phase 7 item 5'))
+
 export const api = {
-  // Live when VITE_USE_MOCKS=false:
   logs: (q: LogQuery = {}) => (USE_MOCKS ? mock((s) => s.listLogs(q)) : http<Page<Log>>(`/logs${qs(q)}`)),
   alerts: (q: AlertQuery = {}) =>
     USE_MOCKS ? mock((s) => s.listAlerts(q)) : http<Alert[]>(`/alerts${qs(q)}`).then((rows) => rows.map(withIncident)),
+  incidents: (q: IncidentQuery = {}) => (USE_MOCKS ? mock((s) => s.listIncidents(q)) : http<Incident[]>(`/incidents${qs(q)}`)),
+  incident: (id: string) => (USE_MOCKS ? mock((s) => s.getIncident(id)) : http<IncidentDetail>(`/incidents/${encodeURIComponent(id)}`)),
+  approvals: () => (USE_MOCKS ? mock((s) => s.listApprovals()) : http<Incident[]>('/approvals')),
+  decide: (id: string, body: ApprovalRequest) =>
+    USE_MOCKS ? mock((s) => s.decide(id, body)) : http<Incident>(`/approvals/${encodeURIComponent(id)}`, post(body)),
+  actions: () => (USE_MOCKS ? mock((s) => s.listActions()) : http<Action[]>('/actions')),
+  stats: () => (USE_MOCKS ? mock((s) => s.getStats()) : http<Stats>(`/stats${qs({ tz_offset_minutes: new Date().getTimezoneOffset() })}`)),
+  settings: () => (USE_MOCKS ? mock((s) => s.getSettings()) : http<Settings>('/settings')),
+  updateSettings: (patch: Partial<Settings>) => (USE_MOCKS ? mock((s) => s.updateSettings(patch)) : readOnlySettings()),
   replayScenarios: () => (USE_MOCKS ? mock((s) => s.listScenarios()) : http<ReplayScenario[]>('/replay/scenarios')),
   runScenario: (scenario: ScenarioId) => (USE_MOCKS ? mock((s) => s.runScenario(scenario)) : http<ReplayRun>('/replay/scenario', post({ scenario }))),
   replayStatus: () => (USE_MOCKS ? mock((s) => s.replayStatus()) : http<ReplayStatus>('/replay/status')),
-
-  // Always mocks for now (Phase 7 item 2 moves them to the backend):
-  incidents: (q: IncidentQuery = {}) => mock((s) => s.listIncidents(q)),
-  incident: (id: string) => mock((s) => s.getIncident(id)),
-  approvals: () => mock((s) => s.listApprovals()),
-  decide: (id: string, body: ApprovalRequest) => mock((s) => s.decide(id, body)),
-  actions: () => mock((s) => s.listActions()),
-  stats: () => mock((s) => s.getStats()),
-  settings: () => mock((s) => s.getSettings()),
-  updateSettings: (patch: Partial<Settings>) => mock((s) => s.updateSettings(patch)),
 }

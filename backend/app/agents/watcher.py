@@ -34,6 +34,7 @@ from app.schemas.context import ContextQuery
 from app.schemas.event import NormalizedEvent
 from app.schemas.log import LogOut
 from app.services import context_service
+from app.services.alert_service import incident_ids
 from app.services.event_hub import EventHub
 
 log = logging.getLogger(__name__)
@@ -308,7 +309,7 @@ class WatcherLite:
             db.execute(update(Log).where(Log.id == event.id, Log.alert_id.is_(None)).values(alert_id=alert.id))
             db.commit()
             db.refresh(alert)
-            return AlertOut.from_record(alert)
+            return AlertOut.from_record(alert, incident_id=incident_ids(db, [alert.id]).get(alert.id))  # later hits: it may have one
 
 
 MAX_STATE_EVENTS = 100  # of an alert's events, the newest this many travel in the graph state (hit_count has the total)
