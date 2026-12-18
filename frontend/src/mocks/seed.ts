@@ -43,7 +43,7 @@ export function seed(now: number): MockDb {
     alerts: [],
     incidents: [],
     scenarioOf: new Map(),
-    settings: { confidence_threshold: 0.8, mitigation_mode: 'simulated' },
+    settings: { confidence_threshold: 0.8, mitigation_mode: 'simulated', real_allowed: false }, // as a default server
     seq: {},
   }
 

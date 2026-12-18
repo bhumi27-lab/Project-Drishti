@@ -13,13 +13,14 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from sqlalchemy import select
 
-from app.core.config import Settings, get_settings
+from app.core.config import Settings
 from app.db.investigation_models import Action
 from app.mitigation.base import MitigationAdapter
 from app.mitigation.guard import refusal
 from app.mitigation.simulated import SimulatedAdapter
 from app.orchestration.state import IncidentState
 from app.services.containment_service import containment_changed
+from app.services.runtime_settings import current_settings
 from app.schemas.action import ActionResult, PlannedAction
 
 if TYPE_CHECKING:
@@ -56,7 +57,7 @@ def respond(state: IncidentState, session_factory: "sessionmaker[Session] | None
     """Graph node: execute or refuse ``state.action`` and put the result in it."""
     from app.db.session import SessionLocal
 
-    settings = settings or get_settings()
+    settings = settings or current_settings()  # the dashboard's mode, never beyond .env
     audit = list(state.get("audit", []))
     if not state.get("action"):
         return {"decision": "human", "audit": [*audit, _audit("no_action", {"reason": "there is no action to execute"})]}

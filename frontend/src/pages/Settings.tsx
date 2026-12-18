@@ -21,7 +21,7 @@ export default function Settings() {
         <div className="grid max-w-4xl gap-5 lg:grid-cols-2">
           <ThresholdCard value={data.confidence_threshold} />
           <div className="space-y-5">
-            <ModeCard mode={data.mitigation_mode} />
+            <ModeCard mode={data.mitigation_mode} realAllowed={data.real_allowed} />
             <ReplayCard />
           </div>
         </div>

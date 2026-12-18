@@ -5,6 +5,8 @@ export interface SegmentOption<T extends string> {
   value: T
   label: ReactNode
   count?: number
+  disabled?: boolean
+  title?: string // why it is disabled
 }
 
 /** A row of mutually exclusive choices. Scrolls sideways on narrow screens instead of wrapping. */
@@ -32,10 +34,12 @@ export function Segmented<T extends string>({
               type="button"
               role="radio"
               aria-checked={on}
+              disabled={o.disabled}
+              title={o.title}
               onClick={() => onChange(o.value)}
               className={cn(
-                'rounded-[10px] px-3 py-1.5 text-xs whitespace-nowrap transition-colors',
-                on ? 'bg-card text-text ring-1 ring-border' : 'text-text-muted hover:text-text',
+                'rounded-[10px] px-3 py-1.5 text-xs whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+                on ? 'bg-card text-text ring-1 ring-border' : 'text-text-muted enabled:hover:text-text',
               )}
             >
               {o.label}

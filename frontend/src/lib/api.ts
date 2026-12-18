@@ -2,7 +2,7 @@
 // every call goes to the real /api/v1.
 import type {
   Action, Alert, AlertQuery, ApprovalRequest, Incident, IncidentDetail, IncidentQuery, Log, LogQuery, Page, ReplayRun, ReplayScenario,
-  ReplayStatus, ScenarioId, Settings, Stats,
+  ReplayStart, ReplayStatus, ScenarioId, Settings, SettingsUpdate, Stats,
 } from '@/types'
 import { withIncident } from './adapters'
 import { API_BASE, USE_MOCKS } from './constants'
@@ -46,9 +46,6 @@ async function mock<T>(fn: (store: Store) => T): Promise<T> {
 
 const post = (body: unknown, method = 'POST'): RequestInit => ({ method, body: JSON.stringify(body) })
 
-/** Settings can only be read from the server until Phase 7 item 5 adds PUT /settings. */
-const readOnlySettings = (): Promise<Settings> => Promise.reject(new Error('Changing settings on the server comes in Phase 7 item 5'))
-
 export const api = {
   logs: (q: LogQuery = {}) => (USE_MOCKS ? mock((s) => s.listLogs(q)) : http<Page<Log>>(`/logs${qs(q)}`)),
   alerts: (q: AlertQuery = {}) =>
@@ -61,8 +58,10 @@ export const api = {
   actions: () => (USE_MOCKS ? mock((s) => s.listActions()) : http<Action[]>('/actions')),
   stats: () => (USE_MOCKS ? mock((s) => s.getStats()) : http<Stats>(`/stats${qs({ tz_offset_minutes: new Date().getTimezoneOffset() })}`)),
   settings: () => (USE_MOCKS ? mock((s) => s.getSettings()) : http<Settings>('/settings')),
-  updateSettings: (patch: Partial<Settings>) => (USE_MOCKS ? mock((s) => s.updateSettings(patch)) : readOnlySettings()),
+  updateSettings: (patch: SettingsUpdate) => (USE_MOCKS ? mock((s) => s.updateSettings(patch)) : http<Settings>('/settings', post(patch, 'PUT'))),
   replayScenarios: () => (USE_MOCKS ? mock((s) => s.listScenarios()) : http<ReplayScenario[]>('/replay/scenarios')),
   runScenario: (scenario: ScenarioId) => (USE_MOCKS ? mock((s) => s.runScenario(scenario)) : http<ReplayRun>('/replay/scenario', post({ scenario }))),
   replayStatus: () => (USE_MOCKS ? mock((s) => s.replayStatus()) : http<ReplayStatus>('/replay/status')),
+  replayStart: (body: ReplayStart = {}) => (USE_MOCKS ? mock((s) => s.replayStart(body)) : http<ReplayStatus>('/replay/start', post(body))),
+  replayStop: () => (USE_MOCKS ? mock((s) => s.replayStop()) : http<ReplayStatus>('/replay/stop', post({}))),
 }

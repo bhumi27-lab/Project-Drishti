@@ -48,9 +48,18 @@ export interface Stats {
 /** The 6 recorded attacks (docs/PROJECT_PLAN.md section 8). */
 export type ScenarioId = 'T1003.001' | 'T1021.002' | 'T1033' | 'T1053.005' | 'T1055' | 'T1059'
 
+/** GET/PUT /settings (schemas.settings.SettingsOut). PUT takes SettingsUpdate: only what changes. */
 export interface Settings {
   confidence_threshold: number // 0-1
   mitigation_mode: MitigationMode
+  real_allowed: boolean // the server runs with MITIGATION_MODE=real, so "real" may be chosen
+}
+
+export type SettingsUpdate = Partial<Pick<Settings, 'confidence_threshold' | 'mitigation_mode'>>
+
+/** POST /replay/start (schemas.replay.ReplayStartRequest), the fields the UI sends. */
+export interface ReplayStart {
+  speed?: number // 1 = real time (~2 background events/s)
 }
 
 /** GET /replay/scenarios (schemas.replay.ScenarioInfo). */

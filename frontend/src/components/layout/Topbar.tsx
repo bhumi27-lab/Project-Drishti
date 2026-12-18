@@ -19,7 +19,7 @@ function ModeChip({ mode }: { mode: MitigationMode }) {
         'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs',
         real ? 'border-warning/30 bg-warning/10 text-warning' : 'border-border bg-card text-text-muted',
       )}
-      title={real ? 'Mitigation touches the real firewall' : 'Mitigation is simulated'}
+      title={real ? 'Real mode: no firewall adapter yet, every action goes to a person' : 'Mitigation is simulated'}
     >
       <Icon className="size-3.5" />
       <span className="hidden sm:inline">{real ? 'Real' : 'Simulated'}</span>

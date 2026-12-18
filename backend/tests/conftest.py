@@ -142,3 +142,13 @@ def wait_until(predicate: Callable[[], bool], timeout: float = 20.0, interval: f
             return True
         time.sleep(interval)
     return False
+
+
+@pytest.fixture(autouse=True)
+def _env_settings() -> Iterator[None]:
+    """Every test starts and ends on the .env settings (the dashboard's runtime changes are process-wide)."""
+    from app.services.runtime_settings import reset_settings
+
+    reset_settings()
+    yield
+    reset_settings()

@@ -25,11 +25,12 @@ import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
 
-from app.core.config import Settings, get_settings
+from app.core.config import Settings
 from app.mitigation.planner import plan_action
 from app.orchestration.state import IncidentState
 from app.schemas.gate import CORE_SIGNALS, SIGNALS, Disagreement, GateBreakdown, GateWeights, ProfileName, Signal, SignalName
 from app.services.history_service import HostHistory, host_history
+from app.services.runtime_settings import current_settings
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session, sessionmaker
@@ -199,7 +200,7 @@ def decide(state: IncidentState, session_factory: "sessionmaker[Session] | None"
     with (session_factory or SessionLocal)() as db:
         history = host_history(db, host, exclude=uuid.UUID(state["incident_id"])) if host else HostHistory(confirmed=0, cleared=0)
         action, why = plan_action(state, db)
-    result = score(state, history, settings or get_settings())
+    result = score(state, history, settings or current_settings())  # the dashboard's threshold
     breakdown = result.model_dump(mode="json")
     return {
         "confidence": result.confidence,

@@ -154,7 +154,8 @@ def test_settings_report_what_the_server_runs_with(api_client) -> None:
     from app.core.config import get_settings
 
     s = get_settings()
-    assert api_client.get(f"{API}/settings").json() == {"confidence_threshold": s.CONFIDENCE_THRESHOLD, "mitigation_mode": s.MITIGATION_MODE}
+    assert api_client.get(f"{API}/settings").json() == {"confidence_threshold": s.CONFIDENCE_THRESHOLD, "mitigation_mode": s.MITIGATION_MODE,
+                                                          "real_allowed": s.MITIGATION_MODE == "real"}
 
 
 def test_the_watcher_names_the_incident_on_later_hits(clean_db, saver, sigma_rules) -> None:  # noqa: F811

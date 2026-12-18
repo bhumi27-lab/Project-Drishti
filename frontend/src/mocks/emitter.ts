@@ -13,6 +13,9 @@ const listeners = new Set<Listener>()
 const rng = createRng(Date.now() >>> 0)
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
+/** The background loop (POST /replay/start, /replay/stop). Single scenario runs play either way. */
+export const loop = { running: true, speed: 10, startedAt: new Date().toISOString(), played: 0 }
+
 let trafficTimer = 0
 let incidentTimer = 0
 let inFlight = 0
@@ -61,14 +64,17 @@ function stop() {
 
 function scheduleTraffic() {
   trafficTimer = window.setTimeout(() => {
-    const [log] = storeLogs(db, [backgroundLog(rng, Date.now())])
-    emit({ type: 'log', data: log })
+    if (loop.running) {
+      const [log] = storeLogs(db, [backgroundLog(rng, Date.now())])
+      emit({ type: 'log', data: log })
+      loop.played++
+    }
     scheduleTraffic()
-  }, rng.int(700, 1800))
+  }, rng.int(700, 1800) * (10 / loop.speed))
 }
 
 function nextIncident() {
-  if (inFlight === 0) void runIncident(rng.pick(SCENARIO_IDS))
+  if (loop.running && inFlight === 0) void runIncident(rng.pick(SCENARIO_IDS))
   incidentTimer = window.setTimeout(nextIncident, rng.int(18_000, 30_000))
 }
 

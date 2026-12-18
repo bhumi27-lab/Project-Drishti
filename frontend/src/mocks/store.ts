@@ -1,11 +1,11 @@
 // In-memory backend (request/response half). Only lib/api.ts should import this.
 import type {
   Action, Alert, AlertQuery, ApprovalRequest, Incident, IncidentDetail, IncidentQuery, Log, LogQuery, Page, ReplayRun, ReplayScenario, ReplayStatus,
-  ScenarioId, Settings, Stage, Stats,
+  ReplayStart, ScenarioId, Settings, SettingsUpdate, Stage, Stats,
 } from '@/types'
 import { ApiError } from '@/lib/errors'
 import { db } from './db'
-import { emit, inject } from './emitter'
+import { emit, inject, loop } from './emitter'
 import { resolve, toSummary } from './pipeline'
 import { SCENARIO_IDS, scenarioData } from './sysmon'
 
@@ -100,7 +100,14 @@ export function getSettings(): Settings {
   return db.settings
 }
 
-export function updateSettings(patch: Partial<Settings>): Settings {
+/** Same rules as the server: never "real" unless the server allows it, never below the dismiss threshold. */
+export function updateSettings(patch: SettingsUpdate): Settings {
+  if (patch.mitigation_mode === 'real' && !db.settings.real_allowed) {
+    throw new ApiError(409, "real mitigation needs MITIGATION_MODE=real in the server's .env")
+  }
+  if (patch.confidence_threshold !== undefined && patch.confidence_threshold < 0.4) {
+    throw new ApiError(409, 'the threshold cannot be below the dismiss threshold (0.40)')
+  }
   db.settings = { ...db.settings, ...patch }
   return db.settings
 }
@@ -124,18 +131,29 @@ export function runScenario(scenario: ScenarioId): ReplayRun {
   return inject(scenario)
 }
 
-/** GET /replay/status: the mock streams background traffic the whole time. */
+export function replayStart({ speed = 1 }: ReplayStart = {}): ReplayStatus {
+  if (loop.running) throw new ApiError(409, 'the replay is already running')
+  Object.assign(loop, { running: true, speed, startedAt: new Date().toISOString(), played: 0 })
+  return replayStatus()
+}
+
+export function replayStop(): ReplayStatus {
+  loop.running = false
+  return replayStatus()
+}
+
+/** GET /replay/status: the mock's background loop (running from the start, like a demo). */
 export function replayStatus(): ReplayStatus {
   return {
-    running: true,
-    state: 'running',
-    speed: 10,
+    running: loop.running,
+    state: loop.running ? 'running' : 'stopped',
+    speed: loop.speed,
     attack_every_slices: 3,
     scenarios: SCENARIO_IDS,
-    started_at: null,
+    started_at: loop.startedAt,
     slices_played: 0,
     attacks_played: db.incidents.length,
-    events_played: db.logs.length,
+    events_played: loop.played,
     events_dropped: 0,
     current: 'background',
     last_attack: null,

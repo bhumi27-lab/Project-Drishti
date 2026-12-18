@@ -4,12 +4,15 @@ import { Panel } from '@/components/common/Panel'
 import { Segmented } from '@/components/common/Segmented'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { USE_MOCKS } from '@/lib/constants'
 import type { MitigationMode } from '@/types'
-import { useUpdateSettings } from './hooks'
+import { saveError, useUpdateSettings } from './hooks'
 
-/** Simulated by default. Going real needs an explicit confirmation (CLAUDE.md safety rule). */
-export function ModeCard({ mode }: { mode: MitigationMode }) {
+/**
+ * Simulated by default. "Real" needs MITIGATION_MODE=real on the server (`realAllowed`) and an explicit
+ * confirmation (CLAUDE.md safety rule). No real firewall adapter is wired in yet, so in real mode the
+ * Bouncer refuses every action and a person decides; the text says so.
+ */
+export function ModeCard({ mode, realAllowed }: { mode: MitigationMode; realAllowed: boolean }) {
   const update = useUpdateSettings()
   const [confirming, setConfirming] = useState(false)
 
@@ -18,26 +21,31 @@ export function ModeCard({ mode }: { mode: MitigationMode }) {
       <Segmented<MitigationMode>
         label="Mitigation mode"
         value={mode}
-        onChange={(m) => (m === 'real' ? setConfirming(true) : update.mutate({ mitigation_mode: 'simulated' }))}
+        onChange={(m) => (m === mode ? undefined : m === 'real' ? setConfirming(true) : update.mutate({ mitigation_mode: 'simulated' }))}
         options={[
           { value: 'simulated', label: 'Simulated' },
-          { value: 'real', label: 'Real' },
+          { value: 'real', label: 'Real', disabled: !realAllowed && mode !== 'real', title: realAllowed ? undefined : 'Needs MITIGATION_MODE=real on the server' },
         ]}
       />
       <p className={mode === 'real' ? 'mt-3 flex items-center gap-1.5 text-xs text-warning' : 'mt-3 text-xs text-text-muted'}>
         {mode === 'real' && <TriangleAlert className="size-3.5" />}
-        {mode === 'real' ? 'Blocks change the host firewall.' : 'Blocks are recorded. Nothing real is touched.'}
+        {mode === 'real'
+          ? 'No firewall adapter yet: every action goes to you.'
+          : realAllowed
+            ? 'Blocks are recorded. Nothing real is touched.'
+            : 'Blocks are recorded. Real mode is off on the server.'}
       </p>
+      {update.isError && <p className="mt-2 text-xs text-warning">{saveError(update.error)}</p>}
 
       <Dialog open={confirming} onOpenChange={setConfirming}>
         <DialogContent className="border border-border bg-surface">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <TriangleAlert className="size-4 text-warning" /> Use the real firewall?
+              <TriangleAlert className="size-4 text-warning" /> Leave simulated mode?
             </DialogTitle>
             <DialogDescription>
-              The Bouncer will change host firewall rules. Localhost, the gateway and allowlisted IPs are never blocked.
-              {USE_MOCKS && ' (Mock mode: still nothing real is touched.)'}
+              No real firewall adapter is wired in yet, so the Bouncer will refuse every action and send it to you. Allowlisted
+              hosts and IPs are never touched.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="border-border bg-card/50">
