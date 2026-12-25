@@ -1,0 +1,1050 @@
+{
+ "mode": "full",
+ "pass": 1,
+ "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+ "labels_locked_at": "2026-12-18T18:46:13+00:00",
+ "settings": {
+  "max_reply_tokens": 8192,
+  "timeout_seconds": 180.0,
+  "threshold": 0.8,
+  "dismiss": 0.4,
+  "delay_seconds": 10.0,
+  "weights_default": {
+   "anomaly": 0.3,
+   "mitre": 0.3,
+   "llm": 0.3,
+   "history": 0.1
+  },
+  "weights_sigma_precise": {
+   "anomaly": 0.2,
+   "mitre": 0.4,
+   "llm": 0.3,
+   "history": 0.1
+  },
+  "mitigation": "simulated"
+ },
+ "summary": {
+  "llm_calls": 3,
+  "health_checks": 3,
+  "ended_because": {
+   "stop": 3
+  },
+  "llm_seconds": 84.77
+ },
+ "calls": [
+  {
+   "at": "2026-12-25T07:34:29.784470+00:00",
+   "kind": "health",
+   "seconds": 0.29,
+   "status": 200
+  },
+  {
+   "at": "2026-12-25T07:34:30.093825+00:00",
+   "kind": "chat",
+   "seconds": 35.56,
+   "status": 200,
+   "finish_reason": "stop",
+   "usage": {
+    "prompt_tokens": 2400,
+    "completion_tokens": 2689,
+    "total_tokens": 5089,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 2510
+    }
+   },
+   "reply": "{\"technique_id\": \"T1033\", \"technique_name\": \"System Owner/User Discovery\", \"is_malicious\": true, \"confidence\": 0.64, \"reasoning\": \"whoami.exe was created by powershell.exe running an -encodedcommand that imports a custom module from C:\\\\project\\\\invoke-project\\\\Invoke-Project\\\\Invoke-Project.psd1. whoami.exe is a system owner/user discovery utility, which matches T1033. The obfuscated, encoded PowerShell wrapper and non-standard module path indicate this is not routine administrative use, so the Sigma hint's T1033 mapping is supported by the events.\", \"suggested_action\": \"none\", \"needs_more_context\": false, \"context_query\": null, \"agrees_with_hint\": true}",
+   "reasoning_chars": 11095
+  },
+  {
+   "at": "2026-12-25T07:35:07.531594+00:00",
+   "kind": "health",
+   "seconds": 0.13,
+   "status": 200
+  },
+  {
+   "at": "2026-12-25T07:35:07.684090+00:00",
+   "kind": "chat",
+   "seconds": 29.37,
+   "status": 200,
+   "finish_reason": "stop",
+   "usage": {
+    "prompt_tokens": 4344,
+    "completion_tokens": 1408,
+    "total_tokens": 5752,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 1210
+    }
+   },
+   "reply": "{\"technique_id\": \"T1053.005\", \"technique_name\": \"Scheduled Task/Job: Scheduled Task\", \"is_malicious\": true, \"confidence\": 0.93, \"reasoning\": \"Four schtasks.exe process creation events on win-dc-893.attackrange.local show scheduled tasks being created to run calc.exe and cmd.exe at logon, startup, once, and daily, including one running as SYSTEM and another with domain credentials. The related process chain shows an encoded PowerShell command invoking a project module before cmd.exe launches schtasks.exe, indicating automated adversary activity rather than legitimate administration. This matches T1053.005 Scheduled Task/Job: Scheduled Task.\", \"suggested_action\": \"isolate_host\", \"needs_more_context\": false, \"context_query\": null, \"agrees_with_hint\": true}",
+   "reasoning_chars": 4736
+  },
+  {
+   "at": "2026-12-25T07:35:38.970725+00:00",
+   "kind": "health",
+   "seconds": 0.04,
+   "status": 200
+  },
+  {
+   "at": "2026-12-25T07:35:39.025731+00:00",
+   "kind": "chat",
+   "seconds": 19.84,
+   "status": 200,
+   "finish_reason": "stop",
+   "usage": {
+    "prompt_tokens": 3162,
+    "completion_tokens": 1574,
+    "total_tokens": 4736,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 1378
+    }
+   },
+   "reply": "{\"technique_id\": \"T1059.001\", \"technique_name\": \"Command and Scripting Interpreter: PowerShell\", \"is_malicious\": true, \"confidence\": 0.92, \"reasoning\": \"PowerShell.exe was created by cmd.exe using -EncodedCommand and -ExecutionPolicy Unrestricted, which is a standard obfuscation pattern for hiding malicious payloads. The related process chain shows winrshost.exe (WinRS remote shell) launching cmd.exe, which then launched PowerShell, indicating remote execution rather than normal local administration. The Sigma hint identifies only the broad T1059, but the evidence specifically matches the PowerShell sub-technique T1059.001.\", \"suggested_action\": \"kill_process\", \"needs_more_context\": false, \"context_query\": null, \"agrees_with_hint\": false}",
+   "reasoning_chars": 5175
+  }
+ ],
+ "rag_searches": [
+  "Process creation, process whoami.exe, started by powershell.exe, command line: \"C:\\Windows\\system32\\whoami.exe\".",
+  "Process creation, process schtasks.exe, started by cmd.exe, command line: schtasks  /create /tn \"project_OnLogon\" /sc onlogon /tr \"cmd.exe /c calc.exe\" .\nProcess creation, process schtasks.exe, started by cmd.exe, command line: schtasks  /create /tn \"project_OnStartup\" /sc onstart /ru system /tr \"cmd.exe /c calc.exe\" .\nProcess creation, process schtasks.exe, started by cmd.exe, command line: SCHTASKS  /Create /SC ONCE /TN spawn /TR C:\\windows\\system32\\cmd.exe /ST 20:10 .",
+  "Process creation, process powershell.exe, started by cmd.exe, command line: PowerShell  -NoProfile -NonInteractive -ExecutionPolicy Unrestricted -EncodedCommand UABvAHcAZQByAFMAaABlAGwAbAAgAC0ATgBvAFAAcgBvAGYAaQBsAGUAIAAtAE4AbwBuAEkAbgB0AGUAcgBhAGMAdABpAHYAZQAgAC0ARQB4AGUAYwB1AHQAaQBvAG4AUABvAGwAaQBjAHkAIABVAG4AcgBlAHMAdAByAGkAYwB0AGUAZAAgAC0ARQBuAGMAbwBkAGUAZABDAG8AbQBtAGE."
+ ],
+ "semantic_only": [
+  [
+   {
+    "technique_id": "T1134.002",
+    "similarity": 0.4833
+   },
+   {
+    "technique_id": "T1134.004",
+    "similarity": 0.4833
+   },
+   {
+    "technique_id": "T1569.002",
+    "similarity": 0.4812
+   },
+   {
+    "technique_id": "T1218.007",
+    "similarity": 0.4669
+   },
+   {
+    "technique_id": "T1059.001",
+    "similarity": 0.4649
+   },
+   {
+    "technique_id": "T1059.003",
+    "similarity": 0.4632
+   },
+   {
+    "technique_id": "T1546.007",
+    "similarity": 0.4628
+   },
+   {
+    "technique_id": "T1218.004",
+    "similarity": 0.4625
+   },
+   {
+    "technique_id": "T1543.003",
+    "similarity": 0.4577
+   },
+   {
+    "technique_id": "T1547.001",
+    "similarity": 0.4538
+   }
+  ],
+  [
+   {
+    "technique_id": "T1053.005",
+    "similarity": 0.5118
+   },
+   {
+    "technique_id": "T1547.001",
+    "similarity": 0.4741
+   },
+   {
+    "technique_id": "T1053.002",
+    "similarity": 0.454
+   },
+   {
+    "technique_id": "T1059.003",
+    "similarity": 0.4266
+   },
+   {
+    "technique_id": "T1218.005",
+    "similarity": 0.3982
+   },
+   {
+    "technique_id": "T1053.006",
+    "similarity": 0.3939
+   },
+   {
+    "technique_id": "T1547.004",
+    "similarity": 0.3907
+   },
+   {
+    "technique_id": "T1218.003",
+    "similarity": 0.3894
+   },
+   {
+    "technique_id": "T1543.003",
+    "similarity": 0.389
+   },
+   {
+    "technique_id": "T1053.003",
+    "similarity": 0.3882
+   }
+  ],
+  [
+   {
+    "technique_id": "T1059.001",
+    "similarity": 0.569
+   },
+   {
+    "technique_id": "T1546.013",
+    "similarity": 0.5045
+   },
+   {
+    "technique_id": "T1218.004",
+    "similarity": 0.5006
+   },
+   {
+    "technique_id": "T1202",
+    "similarity": 0.486
+   },
+   {
+    "technique_id": "T1546.007",
+    "similarity": 0.485
+   },
+   {
+    "technique_id": "T1059.003",
+    "similarity": 0.4814
+   },
+   {
+    "technique_id": "T1569.002",
+    "similarity": 0.4761
+   },
+   {
+    "technique_id": "T1564.010",
+    "similarity": 0.4543
+   },
+   {
+    "technique_id": "T1134.004",
+    "similarity": 0.4451
+   },
+   {
+    "technique_id": "T1218.003",
+    "similarity": 0.4395
+   }
+  ]
+ ],
+ "slice": "attacks/T1053.005.xml",
+ "events": 225,
+ "started": "2026-12-25T07:34:17.679043+00:00",
+ "replay_done": "2026-12-25T07:34:20.036207+00:00",
+ "match_errors": 0,
+ "arrived": {
+  "4383": "2026-12-25T07:34:17.680051+00:00",
+  "4384": "2026-12-25T07:34:17.734984+00:00",
+  "4385": "2026-12-25T07:34:17.785698+00:00",
+  "4399": "2026-12-25T07:34:17.884811+00:00",
+  "4400": "2026-12-25T07:34:17.892323+00:00",
+  "4386": "2026-12-25T07:34:17.792867+00:00",
+  "4387": "2026-12-25T07:34:17.801057+00:00",
+  "4388": "2026-12-25T07:34:17.807327+00:00",
+  "4389": "2026-12-25T07:34:17.815833+00:00",
+  "4390": "2026-12-25T07:34:17.823453+00:00",
+  "4391": "2026-12-25T07:34:17.829964+00:00",
+  "4392": "2026-12-25T07:34:17.836097+00:00",
+  "4393": "2026-12-25T07:34:17.842618+00:00",
+  "4394": "2026-12-25T07:34:17.848678+00:00",
+  "4395": "2026-12-25T07:34:17.856299+00:00",
+  "4396": "2026-12-25T07:34:17.862807+00:00",
+  "4397": "2026-12-25T07:34:17.870250+00:00",
+  "4398": "2026-12-25T07:34:17.877109+00:00",
+  "4401": "2026-12-25T07:34:17.901462+00:00",
+  "4402": "2026-12-25T07:34:17.907965+00:00",
+  "4403": "2026-12-25T07:34:17.914555+00:00",
+  "4404": "2026-12-25T07:34:17.922064+00:00",
+  "4405": "2026-12-25T07:34:17.929197+00:00",
+  "4406": "2026-12-25T07:34:17.935783+00:00",
+  "4407": "2026-12-25T07:34:17.943511+00:00",
+  "4408": "2026-12-25T07:34:17.949022+00:00",
+  "4409": "2026-12-25T07:34:17.954030+00:00",
+  "4410": "2026-12-25T07:34:17.960200+00:00",
+  "4411": "2026-12-25T07:34:17.966204+00:00",
+  "4412": "2026-12-25T07:34:17.972723+00:00",
+  "4413": "2026-12-25T07:34:17.978429+00:00",
+  "4414": "2026-12-25T07:34:17.983937+00:00",
+  "4415": "2026-12-25T07:34:17.989615+00:00",
+  "4416": "2026-12-25T07:34:17.995311+00:00",
+  "4417": "2026-12-25T07:34:18.001309+00:00",
+  "4418": "2026-12-25T07:34:18.006996+00:00",
+  "4419": "2026-12-25T07:34:18.013567+00:00",
+  "4420": "2026-12-25T07:34:18.019567+00:00",
+  "4421": "2026-12-25T07:34:18.024940+00:00",
+  "4422": "2026-12-25T07:34:18.028938+00:00",
+  "4423": "2026-12-25T07:34:18.035559+00:00",
+  "4424": "2026-12-25T07:34:18.041852+00:00",
+  "4425": "2026-12-25T07:34:18.376889+00:00",
+  "4426": "2026-12-25T07:34:18.386377+00:00",
+  "4427": "2026-12-25T07:34:18.435815+00:00",
+  "4428": "2026-12-25T07:34:18.441656+00:00",
+  "4429": "2026-12-25T07:34:18.447348+00:00",
+  "4456": "2026-12-25T07:34:18.632570+00:00",
+  "4430": "2026-12-25T07:34:18.452352+00:00",
+  "4431": "2026-12-25T07:34:18.458590+00:00",
+  "4432": "2026-12-25T07:34:18.463581+00:00",
+  "4433": "2026-12-25T07:34:18.470140+00:00",
+  "4434": "2026-12-25T07:34:18.475676+00:00",
+  "4435": "2026-12-25T07:34:18.481188+00:00",
+  "4436": "2026-12-25T07:34:18.486956+00:00",
+  "4437": "2026-12-25T07:34:18.493467+00:00",
+  "4438": "2026-12-25T07:34:18.498467+00:00",
+  "4439": "2026-12-25T07:34:18.505126+00:00",
+  "4440": "2026-12-25T07:34:18.540169+00:00",
+  "4505": "2026-12-25T07:34:19.026526+00:00",
+  "4506": "2026-12-25T07:34:19.076193+00:00",
+  "4441": "2026-12-25T07:34:18.546687+00:00",
+  "4442": "2026-12-25T07:34:18.552198+00:00",
+  "4443": "2026-12-25T07:34:18.557196+00:00",
+  "4444": "2026-12-25T07:34:18.563279+00:00",
+  "4445": "2026-12-25T07:34:18.569437+00:00",
+  "4446": "2026-12-25T07:34:18.575436+00:00",
+  "4447": "2026-12-25T07:34:18.580384+00:00",
+  "4448": "2026-12-25T07:34:18.585382+00:00",
+  "4449": "2026-12-25T07:34:18.591909+00:00",
+  "4450": "2026-12-25T07:34:18.596679+00:00",
+  "4451": "2026-12-25T07:34:18.603207+00:00",
+  "4452": "2026-12-25T07:34:18.609848+00:00",
+  "4453": "2026-12-25T07:34:18.615858+00:00",
+  "4454": "2026-12-25T07:34:18.621351+00:00",
+  "4455": "2026-12-25T07:34:18.626033+00:00",
+  "4457": "2026-12-25T07:34:18.658482+00:00",
+  "4458": "2026-12-25T07:34:18.664526+00:00",
+  "4459": "2026-12-25T07:34:18.670527+00:00",
+  "4460": "2026-12-25T07:34:18.676609+00:00",
+  "4461": "2026-12-25T07:34:18.681611+00:00",
+  "4462": "2026-12-25T07:34:18.687827+00:00",
+  "4463": "2026-12-25T07:34:18.693482+00:00",
+  "4464": "2026-12-25T07:34:18.698981+00:00",
+  "4465": "2026-12-25T07:34:18.703705+00:00",
+  "4466": "2026-12-25T07:34:18.709828+00:00",
+  "4467": "2026-12-25T07:34:18.715235+00:00",
+  "4468": "2026-12-25T07:34:18.721520+00:00",
+  "4469": "2026-12-25T07:34:18.728033+00:00",
+  "4470": "2026-12-25T07:34:18.734033+00:00",
+  "4471": "2026-12-25T07:34:18.740355+00:00",
+  "4472": "2026-12-25T07:34:18.744869+00:00",
+  "4473": "2026-12-25T07:34:18.750781+00:00",
+  "4474": "2026-12-25T07:34:18.756781+00:00",
+  "4475": "2026-12-25T07:34:18.808739+00:00",
+  "4476": "2026-12-25T07:34:18.818250+00:00",
+  "4477": "2026-12-25T07:34:18.827487+00:00",
+  "4478": "2026-12-25T07:34:18.840263+00:00",
+  "4479": "2026-12-25T07:34:18.848475+00:00",
+  "4480": "2026-12-25T07:34:18.856271+00:00",
+  "4481": "2026-12-25T07:34:18.862357+00:00",
+  "4482": "2026-12-25T07:34:18.868494+00:00",
+  "4483": "2026-12-25T07:34:18.875188+00:00",
+  "4484": "2026-12-25T07:34:18.881192+00:00",
+  "4485": "2026-12-25T07:34:18.886801+00:00",
+  "4486": "2026-12-25T07:34:18.892986+00:00",
+  "4487": "2026-12-25T07:34:18.898991+00:00",
+  "4518": "2026-12-25T07:34:19.146920+00:00",
+  "4488": "2026-12-25T07:34:18.923962+00:00",
+  "4489": "2026-12-25T07:34:18.930393+00:00",
+  "4490": "2026-12-25T07:34:18.936525+00:00",
+  "4491": "2026-12-25T07:34:18.942724+00:00",
+  "4492": "2026-12-25T07:34:18.948797+00:00",
+  "4493": "2026-12-25T07:34:18.955735+00:00",
+  "4494": "2026-12-25T07:34:18.961741+00:00",
+  "4495": "2026-12-25T07:34:18.967248+00:00",
+  "4496": "2026-12-25T07:34:18.973278+00:00",
+  "4497": "2026-12-25T07:34:18.979277+00:00",
+  "4498": "2026-12-25T07:34:18.984986+00:00",
+  "4499": "2026-12-25T07:34:18.991632+00:00",
+  "4500": "2026-12-25T07:34:18.996668+00:00",
+  "4501": "2026-12-25T07:34:19.001519+00:00",
+  "4502": "2026-12-25T07:34:19.007139+00:00",
+  "4503": "2026-12-25T07:34:19.013883+00:00",
+  "4504": "2026-12-25T07:34:19.020526+00:00",
+  "4507": "2026-12-25T07:34:19.082804+00:00",
+  "4508": "2026-12-25T07:34:19.088205+00:00",
+  "4509": "2026-12-25T07:34:19.093984+00:00",
+  "4510": "2026-12-25T07:34:19.098983+00:00",
+  "4511": "2026-12-25T07:34:19.104523+00:00",
+  "4512": "2026-12-25T07:34:19.110235+00:00",
+  "4513": "2026-12-25T07:34:19.115782+00:00",
+  "4514": "2026-12-25T07:34:19.121180+00:00",
+  "4515": "2026-12-25T07:34:19.128985+00:00",
+  "4516": "2026-12-25T07:34:19.133518+00:00",
+  "4517": "2026-12-25T07:34:19.140547+00:00",
+  "4519": "2026-12-25T07:34:19.173020+00:00",
+  "4520": "2026-12-25T07:34:19.179084+00:00",
+  "4521": "2026-12-25T07:34:19.185093+00:00",
+  "4522": "2026-12-25T07:34:19.190625+00:00",
+  "4523": "2026-12-25T07:34:19.195720+00:00",
+  "4524": "2026-12-25T07:34:19.201344+00:00",
+  "4525": "2026-12-25T07:34:19.206336+00:00",
+  "4526": "2026-12-25T07:34:19.213085+00:00",
+  "4527": "2026-12-25T07:34:19.218597+00:00",
+  "4528": "2026-12-25T07:34:19.223609+00:00",
+  "4529": "2026-12-25T07:34:19.229941+00:00",
+  "4530": "2026-12-25T07:34:19.236400+00:00",
+  "4531": "2026-12-25T07:34:19.242194+00:00",
+  "4532": "2026-12-25T07:34:19.250374+00:00",
+  "4533": "2026-12-25T07:34:19.255371+00:00",
+  "4534": "2026-12-25T07:34:19.260935+00:00",
+  "4535": "2026-12-25T07:34:19.267932+00:00",
+  "4536": "2026-12-25T07:34:19.319071+00:00",
+  "4537": "2026-12-25T07:34:19.325347+00:00",
+  "4538": "2026-12-25T07:34:19.333047+00:00",
+  "4539": "2026-12-25T07:34:19.341421+00:00",
+  "4540": "2026-12-25T07:34:19.347692+00:00",
+  "4541": "2026-12-25T07:34:19.356000+00:00",
+  "4542": "2026-12-25T07:34:19.363084+00:00",
+  "4543": "2026-12-25T07:34:19.368561+00:00",
+  "4544": "2026-12-25T07:34:19.374563+00:00",
+  "4545": "2026-12-25T07:34:19.380736+00:00",
+  "4546": "2026-12-25T07:34:19.386277+00:00",
+  "4547": "2026-12-25T07:34:19.391952+00:00",
+  "4548": "2026-12-25T07:34:19.397202+00:00",
+  "4549": "2026-12-25T07:34:19.402259+00:00",
+  "4550": "2026-12-25T07:34:19.408715+00:00",
+  "4551": "2026-12-25T07:34:19.413331+00:00",
+  "4552": "2026-12-25T07:34:19.418685+00:00",
+  "4553": "2026-12-25T07:34:19.425290+00:00",
+  "4554": "2026-12-25T07:34:19.432787+00:00",
+  "4555": "2026-12-25T07:34:19.440404+00:00",
+  "4556": "2026-12-25T07:34:19.446018+00:00",
+  "4557": "2026-12-25T07:34:19.452164+00:00",
+  "4558": "2026-12-25T07:34:19.459005+00:00",
+  "4559": "2026-12-25T07:34:19.465372+00:00",
+  "4560": "2026-12-25T07:34:19.471585+00:00",
+  "4561": "2026-12-25T07:34:19.477583+00:00",
+  "4562": "2026-12-25T07:34:19.619367+00:00",
+  "4563": "2026-12-25T07:34:19.626944+00:00",
+  "4564": "2026-12-25T07:34:19.633951+00:00",
+  "4565": "2026-12-25T07:34:19.639675+00:00",
+  "4566": "2026-12-25T07:34:19.645206+00:00",
+  "4567": "2026-12-25T07:34:19.651575+00:00",
+  "4568": "2026-12-25T07:34:19.657203+00:00",
+  "4569": "2026-12-25T07:34:19.662957+00:00",
+  "4570": "2026-12-25T07:34:19.667417+00:00",
+  "4571": "2026-12-25T07:34:19.674207+00:00",
+  "4572": "2026-12-25T07:34:19.679783+00:00",
+  "4573": "2026-12-25T07:34:19.685634+00:00",
+  "4574": "2026-12-25T07:34:19.690973+00:00",
+  "4575": "2026-12-25T07:34:19.695974+00:00",
+  "4576": "2026-12-25T07:34:19.701210+00:00",
+  "4577": "2026-12-25T07:34:19.707100+00:00",
+  "4578": "2026-12-25T07:34:19.713328+00:00",
+  "4579": "2026-12-25T07:34:19.718317+00:00",
+  "4580": "2026-12-25T07:34:19.723865+00:00",
+  "4581": "2026-12-25T07:34:19.729812+00:00",
+  "4582": "2026-12-25T07:34:19.734900+00:00",
+  "4583": "2026-12-25T07:34:19.741804+00:00",
+  "4584": "2026-12-25T07:34:19.747728+00:00",
+  "4585": "2026-12-25T07:34:19.806646+00:00",
+  "4586": "2026-12-25T07:34:19.813785+00:00",
+  "4587": "2026-12-25T07:34:19.823056+00:00",
+  "4588": "2026-12-25T07:34:19.830854+00:00",
+  "4589": "2026-12-25T07:34:19.837073+00:00",
+  "4590": "2026-12-25T07:34:19.845322+00:00",
+  "4591": "2026-12-25T07:34:19.853050+00:00",
+  "4592": "2026-12-25T07:34:19.859586+00:00",
+  "4593": "2026-12-25T07:34:19.865109+00:00",
+  "4594": "2026-12-25T07:34:19.870642+00:00",
+  "4595": "2026-12-25T07:34:19.875971+00:00",
+  "4596": "2026-12-25T07:34:19.882770+00:00",
+  "4597": "2026-12-25T07:34:19.889100+00:00",
+  "4598": "2026-12-25T07:34:19.896110+00:00",
+  "4599": "2026-12-25T07:34:19.980621+00:00",
+  "4600": "2026-12-25T07:34:19.986938+00:00",
+  "4601": "2026-12-25T07:34:19.991937+00:00",
+  "4602": "2026-12-25T07:34:19.998192+00:00",
+  "4603": "2026-12-25T07:34:20.004725+00:00",
+  "4604": "2026-12-25T07:34:20.011272+00:00",
+  "4605": "2026-12-25T07:34:20.017903+00:00",
+  "4606": "2026-12-25T07:34:20.024022+00:00",
+  "4607": "2026-12-25T07:34:20.030039+00:00"
+ },
+ "incidents": [
+  {
+   "key": "T1033",
+   "records": [
+    "4383"
+   ],
+   "record_times": {
+    "4383": "2026-12-25T07:34:17.680051+00:00"
+   },
+   "rule_hits": [
+    {
+     "hits": 1,
+     "level": "low",
+     "title": "Whoami Utility Execution",
+     "status": "deprecated",
+     "rule_id": "e28a5a99-da44-436d-b7a0-2afc20a5f413",
+     "tactics": [
+      "2016-03-001",
+      "discovery"
+     ],
+     "detection": "sigma",
+     "rule_file": "t1033_whoami.yml",
+     "techniques": [
+      "T1033"
+     ]
+    }
+   ],
+   "hints": [
+    "T1033"
+   ],
+   "anomaly_score": 0.6662,
+   "severity": "low",
+   "alert_at": "2026-12-25T07:34:17.716402+00:00",
+   "hit_count": 1,
+   "detection": "sigma",
+   "stages": [
+    {
+     "at": "2026-12-25T07:34:17.733983+00:00",
+     "to": "watcher"
+    },
+    {
+     "at": "2026-12-25T07:34:28.050489+00:00",
+     "to": "detective"
+    },
+    {
+     "at": "2026-12-25T07:35:05.838548+00:00",
+     "to": "gate"
+    },
+    {
+     "at": "2026-12-25T07:35:06.037307+00:00",
+     "to": "human"
+    }
+   ],
+   "verdict": {
+    "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "route": "gate",
+    "errors": [],
+    "reason": "verdict ready for the Confidence Gate",
+    "attempts": 1,
+    "provider": "nemotron",
+    "reasoning": "whoami.exe was created by powershell.exe running an -encodedcommand that imports a custom module from C:\\project\\invoke-project\\Invoke-Project\\Invoke-Project.psd1. whoami.exe is a system owner/user discovery utility, which matches T1033. The obfuscated, encoded PowerShell wrapper and non-standard module path indicate this is not routine administrative use, so the Sigma hint's T1033 mapping is supported by the events.",
+    "confidence": 0.64,
+    "latency_ms": 35571,
+    "is_malicious": true,
+    "technique_id": "T1033",
+    "context_query": null,
+    "technique_name": "System Owner/User Discovery",
+    "agrees_with_hint": true,
+    "suggested_action": "none",
+    "needs_more_context": false
+   },
+   "mitre_matches": [
+    {
+     "technique_id": "T1033",
+     "full_name": "System Owner/User Discovery",
+     "source": "hint",
+     "similarity": 0.329
+    },
+    {
+     "technique_id": "T1134.002",
+     "full_name": "Access Token Manipulation: Create Process with Token",
+     "source": "semantic",
+     "similarity": 0.4833
+    },
+    {
+     "technique_id": "T1134.004",
+     "full_name": "Access Token Manipulation: Parent PID Spoofing",
+     "source": "semantic",
+     "similarity": 0.4833
+    },
+    {
+     "technique_id": "T1569.002",
+     "full_name": "System Services: Service Execution",
+     "source": "semantic",
+     "similarity": 0.4812
+    }
+   ],
+   "context_requests": 0,
+   "decision": "human",
+   "status": "open",
+   "stage": "human",
+   "confidence": 0.5965,
+   "breakdown": {
+    "reason": "0.60 is between 0.40 and 0.80",
+    "profile": "default",
+    "signals": {
+     "llm": {
+      "value": 0.64,
+      "detail": "malicious, confidence 0.64",
+      "weight": 0.3333,
+      "contribution": 0.2133
+     },
+     "mitre": {
+      "value": 0.4833,
+      "detail": "best match T1134.002",
+      "weight": 0.3333,
+      "contribution": 0.1611
+     },
+     "anomaly": {
+      "value": 0.6662,
+      "detail": "Isolation Forest",
+      "weight": 0.3333,
+      "contribution": 0.2221
+     },
+     "history": {
+      "value": null,
+      "detail": "no reviewed incident on this host yet",
+      "weight": 0.0,
+      "contribution": 0.0
+     }
+    },
+    "decision": "human",
+    "threshold": 0.8,
+    "confidence": 0.5965,
+    "disagreement": {
+     "gap": 0.1829,
+     "low": "mitre",
+     "high": "anomaly",
+     "limit": 0.5,
+     "flagged": false
+    },
+    "is_malicious": true,
+    "missing_core": [],
+    "profile_weights": {
+     "llm": 0.3,
+     "mitre": 0.3,
+     "anomaly": 0.3,
+     "history": 0.1
+    },
+    "dismiss_threshold": 0.4
+   },
+   "proposed_action": null,
+   "actions": [],
+   "audit": [
+    {
+     "actor": "watcher",
+     "event": "alert_opened",
+     "at": "2026-12-25T07:34:27.931240+00:00"
+    },
+    {
+     "actor": "detective",
+     "event": "mitre_retrieved",
+     "at": "2026-12-25T07:34:29.784470+00:00"
+    },
+    {
+     "actor": "detective",
+     "event": "verdict",
+     "at": "2026-12-25T07:35:05.649594+00:00"
+    },
+    {
+     "actor": "gate",
+     "event": "gate_decision",
+     "at": "2026-12-25T07:35:05.845405+00:00"
+    },
+    {
+     "actor": "gate",
+     "event": "no_action_planned",
+     "at": "2026-12-25T07:35:05.845405+00:00"
+    },
+    {
+     "actor": "orchestrator",
+     "event": "awaiting_review",
+     "at": "2026-12-25T07:35:06.038254+00:00"
+    }
+   ]
+  },
+  {
+   "key": "T1053",
+   "records": [
+    "4439",
+    "4456",
+    "4487",
+    "4518"
+   ],
+   "record_times": {
+    "4439": "2026-12-25T07:34:18.505126+00:00",
+    "4456": "2026-12-25T07:34:18.632570+00:00",
+    "4487": "2026-12-25T07:34:18.898991+00:00",
+    "4518": "2026-12-25T07:34:19.146920+00:00"
+   },
+   "rule_hits": [
+    {
+     "hits": 4,
+     "level": "low",
+     "title": "Scheduled Task Creation Via Schtasks.EXE",
+     "status": "test",
+     "rule_id": "92626ddd-662c-49e3-ac59-f6535f12d189",
+     "tactics": [
+      "1u",
+      "2013-08-001",
+      "execution",
+      "persistence",
+      "privilege-escalation"
+     ],
+     "detection": "sigma",
+     "rule_file": "t1053_schtasks.yml",
+     "techniques": [
+      "T1053.005"
+     ]
+    }
+   ],
+   "hints": [
+    "T1053.005"
+   ],
+   "anomaly_score": 0.5907,
+   "severity": "low",
+   "alert_at": "2026-12-25T07:34:18.530952+00:00",
+   "hit_count": 4,
+   "detection": "sigma",
+   "stages": [
+    {
+     "at": "2026-12-25T07:34:18.540169+00:00",
+     "to": "watcher"
+    },
+    {
+     "at": "2026-12-25T07:35:06.722009+00:00",
+     "to": "detective"
+    },
+    {
+     "at": "2026-12-25T07:35:37.230959+00:00",
+     "to": "gate"
+    },
+    {
+     "at": "2026-12-25T07:35:37.440291+00:00",
+     "to": "human"
+    }
+   ],
+   "verdict": {
+    "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "route": "gate",
+    "errors": [],
+    "reason": "verdict ready for the Confidence Gate",
+    "attempts": 1,
+    "provider": "nemotron",
+    "reasoning": "Four schtasks.exe process creation events on win-dc-893.attackrange.local show scheduled tasks being created to run calc.exe and cmd.exe at logon, startup, once, and daily, including one running as SYSTEM and another with domain credentials. The related process chain shows an encoded PowerShell command invoking a project module before cmd.exe launches schtasks.exe, indicating automated adversary activity rather than legitimate administration. This matches T1053.005 Scheduled Task/Job: Scheduled Task.",
+    "confidence": 0.93,
+    "latency_ms": 29382,
+    "is_malicious": true,
+    "technique_id": "T1053.005",
+    "context_query": null,
+    "technique_name": "Scheduled Task/Job: Scheduled Task",
+    "agrees_with_hint": true,
+    "suggested_action": "isolate_host",
+    "needs_more_context": false
+   },
+   "mitre_matches": [
+    {
+     "technique_id": "T1053.005",
+     "full_name": "Scheduled Task/Job: Scheduled Task",
+     "source": "both",
+     "similarity": 0.5118
+    },
+    {
+     "technique_id": "T1547.001",
+     "full_name": "Boot or Logon Autostart Execution: Registry Run Keys / Startup Folder",
+     "source": "semantic",
+     "similarity": 0.4741
+    },
+    {
+     "technique_id": "T1053.002",
+     "full_name": "Scheduled Task/Job: At",
+     "source": "semantic",
+     "similarity": 0.454
+    }
+   ],
+   "context_requests": 0,
+   "decision": "human",
+   "status": "open",
+   "stage": "human",
+   "confidence": 0.6775,
+   "breakdown": {
+    "reason": "0.68 is between 0.40 and 0.80",
+    "profile": "default",
+    "signals": {
+     "llm": {
+      "value": 0.93,
+      "detail": "malicious, confidence 0.93",
+      "weight": 0.3333,
+      "contribution": 0.31
+     },
+     "mitre": {
+      "value": 0.5118,
+      "detail": "best match T1053.005",
+      "weight": 0.3333,
+      "contribution": 0.1706
+     },
+     "anomaly": {
+      "value": 0.5907,
+      "detail": "Isolation Forest",
+      "weight": 0.3333,
+      "contribution": 0.1969
+     },
+     "history": {
+      "value": null,
+      "detail": "no reviewed incident on this host yet",
+      "weight": 0.0,
+      "contribution": 0.0
+     }
+    },
+    "decision": "human",
+    "threshold": 0.8,
+    "confidence": 0.6775,
+    "disagreement": {
+     "gap": 0.4182,
+     "low": "mitre",
+     "high": "llm",
+     "limit": 0.5,
+     "flagged": false
+    },
+    "is_malicious": true,
+    "missing_core": [],
+    "profile_weights": {
+     "llm": 0.3,
+     "mitre": 0.3,
+     "anomaly": 0.3,
+     "history": 0.1
+    },
+    "dismiss_threshold": 0.4
+   },
+   "proposed_action": {
+    "ip": null,
+    "host": "win-dc-893.attackrange.local",
+    "type": "isolate_host",
+    "image": null,
+    "target": "win-dc-893.attackrange.local",
+    "process_guid": null
+   },
+   "actions": [],
+   "audit": [
+    {
+     "actor": "watcher",
+     "event": "alert_opened",
+     "at": "2026-12-25T07:35:06.543521+00:00"
+    },
+    {
+     "actor": "detective",
+     "event": "mitre_retrieved",
+     "at": "2026-12-25T07:35:07.531594+00:00"
+    },
+    {
+     "actor": "detective",
+     "event": "verdict",
+     "at": "2026-12-25T07:35:37.054969+00:00"
+    },
+    {
+     "actor": "gate",
+     "event": "gate_decision",
+     "at": "2026-12-25T07:35:37.236137+00:00"
+    },
+    {
+     "actor": "gate",
+     "event": "action_planned",
+     "at": "2026-12-25T07:35:37.236137+00:00"
+    },
+    {
+     "actor": "orchestrator",
+     "event": "awaiting_review",
+     "at": "2026-12-25T07:35:37.442294+00:00"
+    }
+   ]
+  },
+  {
+   "key": "T1059",
+   "records": [
+    "4598"
+   ],
+   "record_times": {
+    "4598": "2026-12-25T07:34:19.896110+00:00"
+   },
+   "rule_hits": [
+    {
+     "hits": 1,
+     "level": "high",
+     "title": "Encoded PowerShell command line",
+     "status": null,
+     "rule_id": null,
+     "tactics": [],
+     "detection": "fallback",
+     "rule_file": null,
+     "techniques": [
+      "T1059"
+     ]
+    }
+   ],
+   "hints": [
+    "T1059"
+   ],
+   "anomaly_score": 0.5937,
+   "severity": "high",
+   "alert_at": "2026-12-25T07:34:19.971251+00:00",
+   "hit_count": 1,
+   "detection": "fallback",
+   "stages": [
+    {
+     "at": "2026-12-25T07:34:19.979620+00:00",
+     "to": "watcher"
+    },
+    {
+     "at": "2026-12-25T07:35:38.135599+00:00",
+     "to": "detective"
+    },
+    {
+     "at": "2026-12-25T07:35:59.064405+00:00",
+     "to": "gate"
+    },
+    {
+     "at": "2026-12-25T07:35:59.264699+00:00",
+     "to": "human"
+    }
+   ],
+   "verdict": {
+    "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "route": "gate",
+    "errors": [],
+    "reason": "verdict ready for the Confidence Gate",
+    "attempts": 1,
+    "provider": "nemotron",
+    "reasoning": "PowerShell.exe was created by cmd.exe using -EncodedCommand and -ExecutionPolicy Unrestricted, which is a standard obfuscation pattern for hiding malicious payloads. The related process chain shows winrshost.exe (WinRS remote shell) launching cmd.exe, which then launched PowerShell, indicating remote execution rather than normal local administration. The Sigma hint identifies only the broad T1059, but the evidence specifically matches the PowerShell sub-technique T1059.001.",
+    "confidence": 0.92,
+    "latency_ms": 19855,
+    "is_malicious": true,
+    "technique_id": "T1059.001",
+    "context_query": null,
+    "technique_name": "Command and Scripting Interpreter: PowerShell",
+    "agrees_with_hint": false,
+    "suggested_action": "kill_process",
+    "needs_more_context": false
+   },
+   "mitre_matches": [
+    {
+     "technique_id": "T1059",
+     "full_name": "Command and Scripting Interpreter",
+     "source": "hint",
+     "similarity": 0.327
+    },
+    {
+     "technique_id": "T1059.001",
+     "full_name": "Command and Scripting Interpreter: PowerShell",
+     "source": "semantic",
+     "similarity": 0.569
+    },
+    {
+     "technique_id": "T1546.013",
+     "full_name": "Event Triggered Execution: PowerShell Profile",
+     "source": "semantic",
+     "similarity": 0.5045
+    },
+    {
+     "technique_id": "T1218.004",
+     "full_name": "System Binary Proxy Execution: InstallUtil",
+     "source": "semantic",
+     "similarity": 0.5006
+    }
+   ],
+   "context_requests": 0,
+   "decision": "human",
+   "status": "open",
+   "stage": "human",
+   "confidence": 0.7797,
+   "breakdown": {
+    "reason": "0.78 is between 0.40 and 0.80",
+    "profile": "default",
+    "signals": {
+     "llm": {
+      "value": 0.92,
+      "detail": "malicious, confidence 0.92",
+      "weight": 0.3333,
+      "contribution": 0.3067
+     },
+     "mitre": {
+      "value": 0.569,
+      "detail": "best match T1059.001",
+      "weight": 0.3333,
+      "contribution": 0.1897
+     },
+     "anomaly": {
+      "value": 0.85,
+      "detail": "fallback rule, level high",
+      "weight": 0.3333,
+      "contribution": 0.2833
+     },
+     "history": {
+      "value": null,
+      "detail": "no reviewed incident on this host yet",
+      "weight": 0.0,
+      "contribution": 0.0
+     }
+    },
+    "decision": "human",
+    "threshold": 0.8,
+    "confidence": 0.7797,
+    "disagreement": {
+     "gap": 0.351,
+     "low": "mitre",
+     "high": "llm",
+     "limit": 0.5,
+     "flagged": false
+    },
+    "is_malicious": true,
+    "missing_core": [],
+    "profile_weights": {
+     "llm": 0.3,
+     "mitre": 0.3,
+     "anomaly": 0.3,
+     "history": 0.1
+    },
+    "dismiss_threshold": 0.4
+   },
+   "proposed_action": {
+    "ip": null,
+    "host": "win-dc-893.attackrange.local",
+    "type": "kill_process",
+    "image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    "target": "win-dc-893.attackrange.local {40924FE2-21BF-5FCE-F600-000000009101}",
+    "process_guid": "{40924FE2-21BF-5FCE-F600-000000009101}"
+   },
+   "actions": [],
+   "audit": [
+    {
+     "actor": "watcher",
+     "event": "alert_opened",
+     "at": "2026-12-25T07:35:37.947651+00:00"
+    },
+    {
+     "actor": "detective",
+     "event": "mitre_retrieved",
+     "at": "2026-12-25T07:35:38.970725+00:00"
+    },
+    {
+     "actor": "detective",
+     "event": "verdict",
+     "at": "2026-12-25T07:35:58.869437+00:00"
+    },
+    {
+     "actor": "gate",
+     "event": "gate_decision",
+     "at": "2026-12-25T07:35:59.072485+00:00"
+    },
+    {
+     "actor": "gate",
+     "event": "action_planned",
+     "at": "2026-12-25T07:35:59.072485+00:00"
+    },
+    {
+     "actor": "orchestrator",
+     "event": "awaiting_review",
+     "at": "2026-12-25T07:35:59.266552+00:00"
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,243 @@
+{
+ "mode": "full",
+ "pass": 2,
+ "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+ "labels_locked_at": "2026-12-18T18:46:13+00:00",
+ "settings": {
+  "max_reply_tokens": 4096,
+  "threshold": 0.8,
+  "dismiss": 0.4,
+  "delay_seconds": 10.0,
+  "weights_default": {
+   "anomaly": 0.3,
+   "mitre": 0.3,
+   "llm": 0.3,
+   "history": 0.1
+  },
+  "weights_sigma_precise": {
+   "anomaly": 0.2,
+   "mitre": 0.4,
+   "llm": 0.3,
+   "history": 0.1
+  },
+  "mitigation": "simulated"
+ },
+ "summary": {
+  "llm_calls": 1,
+  "health_checks": 1,
+  "ended_because": {
+   "length": 1
+  },
+  "llm_seconds": 63.89
+ },
+ "calls": [
+  {
+   "at": "2026-12-25T05:39:59.318666+00:00",
+   "kind": "health",
+   "seconds": 0.2,
+   "status": 200
+  },
+  {
+   "at": "2026-12-25T05:39:59.526517+00:00",
+   "kind": "chat",
+   "seconds": 63.89,
+   "status": 200,
+   "finish_reason": "length",
+   "usage": {
+    "prompt_tokens": 2810,
+    "completion_tokens": 4096,
+    "total_tokens": 6906,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 4096
+    }
+   },
+   "reply": null,
+   "reasoning_chars": 14458
+  }
+ ],
+ "rag_searches": [
+  "Process creation, process PsExec.exe, started by cmd.exe, command line: C:\\project\\project\\project\\bin\\PsExec.exe  -accepteula -s reg save HKLM\\security\\policy\\secrets C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\secrets .\nProcess creation, process PsExec.exe, started by cmd.exe, command line: C:\\PSTools\\PsExec.exe  \\\\localhost -accepteula -c C:\\Windows\\System32\\cmd.exe ."
+ ],
+ "semantic_only": [
+  [
+   {
+    "technique_id": "T1569.002",
+    "similarity": 0.5139
+   },
+   {
+    "technique_id": "T1218.003",
+    "similarity": 0.4726
+   },
+   {
+    "technique_id": "T1134.004",
+    "similarity": 0.4692
+   },
+   {
+    "technique_id": "T1218.004",
+    "similarity": 0.4659
+   },
+   {
+    "technique_id": "T1546.007",
+    "similarity": 0.4602
+   },
+   {
+    "technique_id": "T1057",
+    "similarity": 0.4509
+   },
+   {
+    "technique_id": "T1547.001",
+    "similarity": 0.4491
+   },
+   {
+    "technique_id": "T1546.001",
+    "similarity": 0.4446
+   },
+   {
+    "technique_id": "T1059.003",
+    "similarity": 0.4433
+   },
+   {
+    "technique_id": "T1218.011",
+    "similarity": 0.4394
+   }
+  ]
+ ],
+ "slice": "attacks/T1021.002.xml",
+ "events": 10,
+ "started": "2026-12-25T05:39:36.569982+00:00",
+ "replay_done": "2026-12-25T05:39:48.084666+00:00",
+ "match_errors": 0,
+ "arrived": {
+  "148763": "2026-12-25T05:39:36.570489+00:00",
+  "149306": "2026-12-25T05:39:37.713290+00:00",
+  "150242": "2026-12-25T05:39:39.702727+00:00",
+  "150807": "2026-12-25T05:39:41.711429+00:00",
+  "151087": "2026-12-25T05:39:41.911881+00:00",
+  "151946": "2026-12-25T05:39:43.916437+00:00",
+  "155125": "2026-12-25T05:39:47.976018+00:00",
+  "152289": "2026-12-25T05:39:45.917028+00:00",
+  "152325": "2026-12-25T05:39:45.931194+00:00",
+  "155115": "2026-12-25T05:39:47.913473+00:00"
+ },
+ "incidents": [
+  {
+   "key": "T1021",
+   "records": [
+    "152325",
+    "155125"
+   ],
+   "record_times": {
+    "152325": "2026-12-25T05:39:45.931194+00:00",
+    "155125": "2026-12-25T05:39:47.976018+00:00"
+   },
+   "rule_hits": [
+    {
+     "hits": 2,
+     "level": "low",
+     "title": "PsExec tool execution",
+     "status": null,
+     "rule_id": null,
+     "tactics": [],
+     "detection": "fallback",
+     "rule_file": null,
+     "techniques": [
+      "T1021.002"
+     ]
+    }
+   ],
+   "hints": [
+    "T1021.002"
+   ],
+   "anomaly_score": 0.6306,
+   "severity": "low",
+   "alert_at": "2026-12-25T05:39:45.967772+00:00",
+   "hit_count": 2,
+   "detection": "fallback",
+   "stages": [
+    {
+     "at": "2026-12-25T05:39:45.981532+00:00",
+     "to": "watcher"
+    },
+    {
+     "at": "2026-12-25T05:39:58.456551+00:00",
+     "to": "detective"
+    },
+    {
+     "at": "2026-12-25T05:41:03.603099+00:00",
+     "to": "human"
+    }
+   ],
+   "verdict": {
+    "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "route": "human",
+    "errors": [
+     "the NVIDIA API returned no message content"
+    ],
+    "reason": "LLM failed: the NVIDIA API returned no message content",
+    "attempts": 1,
+    "provider": "nemotron",
+    "latency_ms": 0
+   },
+   "mitre_matches": [
+    {
+     "technique_id": "T1021.002",
+     "full_name": "Remote Services: SMB/Windows Admin Shares",
+     "source": "hint",
+     "similarity": 0.242
+    },
+    {
+     "technique_id": "T1569.002",
+     "full_name": "System Services: Service Execution",
+     "source": "semantic",
+     "similarity": 0.5139
+    },
+    {
+     "technique_id": "T1218.003",
+     "full_name": "System Binary Proxy Execution: CMSTP",
+     "source": "semantic",
+     "similarity": 0.4726
+    },
+    {
+     "technique_id": "T1134.004",
+     "full_name": "Access Token Manipulation: Parent PID Spoofing",
+     "source": "semantic",
+     "similarity": 0.4692
+    }
+   ],
+   "context_requests": 0,
+   "decision": "human",
+   "status": "open",
+   "stage": "human",
+   "confidence": null,
+   "breakdown": null,
+   "proposed_action": null,
+   "actions": [],
+   "audit": [
+    {
+     "actor": "watcher",
+     "event": "alert_opened",
+     "at": "2026-12-25T05:39:58.249058+00:00"
+    },
+    {
+     "actor": "detective",
+     "event": "mitre_retrieved",
+     "at": "2026-12-25T05:39:59.317162+00:00"
+    },
+    {
+     "actor": "detective",
+     "event": "llm_failed",
+     "at": "2026-12-25T05:41:03.414146+00:00"
+    },
+    {
+     "actor": "orchestrator",
+     "event": "awaiting_review",
+     "at": "2026-12-25T05:41:03.605113+00:00"
+    }
+   ]
+  }
+ ],
+ "stopped_because": "a reply was cut off at the token limit (4096 tokens)"
+}

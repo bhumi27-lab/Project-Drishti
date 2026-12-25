@@ -1,0 +1,3 @@
+# Only for the evaluation's charts; the app does not need it. Install on top of backend/requirements.txt:
+#   backend\.venv\Scripts\python.exe -m pip install -r evaluation\requirements.txt
+matplotlib>=3.9,<4
