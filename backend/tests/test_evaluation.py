@@ -10,6 +10,7 @@ from tests.conftest import ROOT
 
 sys.path.insert(0, str(ROOT / "evaluation"))
 
+import calibrate  # noqa: E402
 import labelling  # noqa: E402
 import masking  # noqa: E402
 import metrics  # noqa: E402
@@ -88,3 +89,35 @@ def test_attack_time_counts_from_when_an_attack_event_is_in_an_alert() -> None:
     row = metrics.per_alert(incident, None, labels, "attacks/X.xml", {"1": at(10), "2": at(11)})
     assert row["seconds_first_attack_to_alert"] == 0  # never negative: the alert held no attack event before 11 s
     assert row["seconds_to_alert"] == 0 and row["seconds_to_decision"] == 10 and row["seconds_to_action"] is None
+
+
+def test_rescoring_with_the_gates_own_code_reproduces_every_saved_run() -> None:
+    runs = calibrate.load_runs(ROOT / "evaluation" / "results")
+    threshold, _ = calibrate.baseline()
+    assert len(runs) == 30
+    assert all(calibrate.rescore(r, threshold) == (r.saved_confidence, r.saved_decision) for r in runs)
+
+
+def test_a_fitted_threshold_moves_only_when_it_routes_more_runs_right() -> None:
+    # (score, every guard passed, expected route)
+    tie = [(0.85, True, "auto"), (0.60, True, "human")]
+    assert calibrate.pick_threshold(tie, 0.80) == (0.80, 2)  # 0.80 already routes both right: keep it
+    lower = [(0.70, True, "auto"), (0.60, True, "human")]
+    assert calibrate.pick_threshold(lower, 0.80) == (0.65, 2)  # the middle of 0.601-0.700
+    blocked = [(0.95, False, "human")]  # a guard sends it to a person whatever the threshold
+    assert calibrate.pick_threshold(blocked, 0.80) == (0.80, 1)
+
+
+def test_learned_weights_are_the_regression_in_gate_terms() -> None:
+    from dataclasses import replace
+
+    base = calibrate.Run("a", "s", 1, "default", {}, True, 0.0, "human", "human")
+    runs = [replace(base, values={"anomaly": a, "mitre": mi, "llm": ll}, expected="auto" if a + mi + ll > 1.9 else "human")
+            for a, mi, ll in ((0.9, 0.7, 0.95), (0.85, 0.6, 0.9), (0.8, 0.65, 0.9), (0.6, 0.5, 0.6), (0.55, 0.45, 0.7), (0.5, 0.5, 0.5))]
+    fit = calibrate.learn(runs)
+    assert fit["all_positive"] and abs(sum(fit["weights"].values()) - 1) < 1e-3
+    model, scaler = fit["_model"]
+    for r in runs:  # weights . signals >= threshold  <=>  probability >= 0.5
+        x = [r.values[n] for n in calibrate.SIGNALS3]
+        by_gate = sum(fit["weights"][n] * v for n, v in zip(calibrate.SIGNALS3, x)) >= fit["threshold"]
+        assert by_gate == (model.predict_proba(scaler.transform([x]))[0, 1] >= 0.5)

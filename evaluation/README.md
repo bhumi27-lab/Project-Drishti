@@ -10,6 +10,7 @@ backend\.venv\Scripts\python.exe -m pip install -r evaluation\requirements.txt  
 backend\.venv\Scripts\python.exe evaluation\run_eval.py --check-prompts   # every prompt built offline and searched for answers
 backend\.venv\Scripts\python.exe evaluation\run_eval.py --mode sigma-only
 backend\.venv\Scripts\python.exe evaluation\run_eval.py --mode full       # Nemotron (LLM_PROVIDER=nemotron), 3 passes
+backend\.venv\Scripts\python.exe evaluation\run_eval.py --calibrate   # Part B, offline: needs only the saved full runs
 backend\.venv\Scripts\python.exe evaluation\run_eval.py --report
 ```
 
@@ -68,8 +69,24 @@ Only two parts of a prompt may name techniques, as in normal use: the Sigma hint
   An incident that goes to a person has no action time.
 - **Explanation quality**: scored by the team, blind, with `results/explanation_rubric.md`.
 
+## Calibration and learned weights (Part B)
+
+`calibrate.py` re-scores the saved runs with the gate's own functions (it reproduces every saved score and route, or stops).
+Leave one scenario out: fit on five scenarios, test on the sixth, for the threshold alone, the threshold plus the default
+profile's weights (0.05 grid; history keeps its weight because it never had a value), and a logistic regression on the
+signals. The target is each alert's locked expected route; "uncertain" routes are not scored. A fitted setting replaces the
+current one only if it routes more training runs right; among equal fits the nearest to the current wins. Results and the
+recommendation: `results/CALIBRATION.md` (keep 0.80 and the baseline weights).
+
+## Read the results with these caveats
+
+- PsExec and PowerShell are caught only by fallback checks written while looking at these recordings, so part of Drishti's
+  6/6 against Sigma-only's 4/6 is by construction.
+- The background was cut as stretches with zero Sigma hits, so zero false positives on it is partly by construction.
+- 10 alerts from 6 scenarios is a small sample: one alert moves a rate by 10 points.
+
 ## Files
 
 `labelling.py` (labels and lock), `masking.py` (answers out, leak check), `harness.py` (database, recorded and
 guarded Nemotron, one recording through the pipeline), `metrics.py` (pure scoring), `report.py` (tables, charts,
-sheet), `run_eval.py` (the commands). Tests: `backend/tests/test_evaluation.py`.
+sheet), `calibrate.py` (Part B), `run_eval.py` (the commands). Tests: `backend/tests/test_evaluation.py`.

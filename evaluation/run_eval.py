@@ -3,6 +3,7 @@
   python evaluation/run_eval.py --mode sigma-only   the baseline: raw Sigma matches only, no LLM
   python evaluation/run_eval.py --mode full         Drishti end to end with Nemotron, 3 passes (--passes); continues where it stopped
   python evaluation/run_eval.py --report            metrics, tables, charts and the scoring sheet from the saved runs
+  python evaluation/run_eval.py --calibrate         Part B: leave-one-scenario-out calibration and learned weights (offline)
   python evaluation/run_eval.py --check-prompts   build every prompt with a stand-in LLM and search it for answers (sends nothing)
   python evaluation/run_eval.py --pilot           one real Nemotron investigation: the T1003.001 LSASS alert
                                                   (each is kept as results/pilot_<n>.json, failed ones too)
@@ -206,6 +207,7 @@ def main() -> int:
     what = ap.add_mutually_exclusive_group(required=True)
     what.add_argument("--mode", choices=["sigma-only", "full"])
     what.add_argument("--report", action="store_true")
+    what.add_argument("--calibrate", action="store_true")
     what.add_argument("--check-prompts", action="store_true")
     what.add_argument("--pilot", action="store_true")
     ap.add_argument("--passes", type=int, default=3)
@@ -216,6 +218,10 @@ def main() -> int:
         import report
 
         return report.main(RESULTS)
+    if args.calibrate:
+        import calibrate
+
+        return calibrate.main(RESULTS)
     harness.prepare_database()
     if args.mode == "full":
         return full_mode(args.passes)

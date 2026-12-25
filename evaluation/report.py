@@ -357,6 +357,39 @@ def main(results: Path) -> int:
     return 0
 
 
+CAVEATS = """## Read this first
+
+- **Part of Drishti's 6/6 against Sigma-only's 4/6 is by construction.** The two scenarios only Drishti catches, PsExec (T1021.002)
+  and PowerShell (T1059), are caught by fallback checks written while looking at these same recordings, because none of the
+  14 Sigma rules fires on them. On attacks recorded elsewhere those checks may not fire.
+- **Zero false positives is partly by construction.** The background recordings were cut as stretches with zero Sigma hits,
+  kept 20 s away from any hit or attacker tool (`scripts/slice_logs.py`), so the rules could not fire on them. The fallback
+  checks and the Isolation Forest raised nothing there either, but the Isolation Forest was trained on these same recordings.
+- **Small sample.** 10 alerts from 6 scenarios: one alert moves a rate by 10 points. Read every rate as a rough indication.
+"""
+
+
+def calibration_section(results: Path) -> list[str]:
+    """Part B in a few lines, from calibration.json (``run_eval.py --calibrate``)."""
+    path = results / "calibration.json"
+    if not path.exists():
+        return []
+    c = json.loads(path.read_text(encoding="utf-8"))
+    h, wa, ma = c["held_out_right"], c["held_out_wrong_auto"], c["held_out_missed_auto"]
+    ths = [f["threshold"] for f in c["folds"]]
+    return ["## Calibration and learned weights (Part B)", "",
+            f"Offline, from these runs (re-scoring reproduces {c['reproduced']}). Leaving one scenario out at a time, on the "
+            f"{c['scorable_runs']} runs of the {c['scorable_alerts']} alerts with an expected route:", "",
+            "| Setting | Right on the left-out scenario | Acted alone where a person was expected | Sent to a person where auto was expected |",
+            "|---|---|---|---|",
+            *[f"| {name} | {_rate(h[k])} | {wa[k]} | {ma[k]} |" for k, name in
+              (("current", "Current (0.80, baseline weights)"), ("threshold", f"Threshold fitted ({min(ths):.3f}-{max(ths):.3f})"),
+               ("threshold_weights", "Threshold + weights fitted"), ("learned", "Learned (logistic regression, proof of concept)"))],
+            "", f"Recommendation: keep 0.80 and the baseline weights. A lower threshold gains only by acting alone more, on a margin "
+            f"({c['nearest_gap']['gap']:+.4f}) smaller than one alert's pass-to-pass wobble, and learned weights change from fold to fold. "
+            "Details: `CALIBRATION.md`.", ""]
+
+
 LIMITATIONS = """## Limitations
 
 - **Small dataset.** 6 recorded attack scenarios (10 alerts) and 7 background recordings (1,620 events, about 8 minutes of two
@@ -364,7 +397,10 @@ LIMITATIONS = """## Limitations
 - **Almost no harmless alerts.** All 6 alerts with a settled verdict are malicious; the other 4 are uncertain. So the Detective's
   "accuracy" here only shows whether it recognises attacks, not whether it would wrongly accuse harmless activity.
 - **The fallback checks were written from these same recordings.** Drishti's Watcher catches T1021.002, T1055 and T1059 only through
-  them, so its recall on these scenarios is better than it would be on new data. Sigma-only shows the rules alone.
+  them, so its recall on these scenarios is better than it would be on new data. Sigma-only shows the rules alone. Part of the
+  6/6 against 4/6 is therefore by construction.
+- **The background was chosen to have no rule hits.** `scripts/slice_logs.py` cut it as stretches with zero Sigma hits, 20 s away
+  from any hit or attacker tool, so zero false positives on it is partly by construction.
 - **The Isolation Forest was trained on these same background recordings.**
 - **One labeller.** The labels come from the process tree, reviewed by one person before scoring; 103 events stayed uncertain.
 - **The expected route of T1033 was changed** from section 8's "dismiss" to "human" before scoring (whoami runs in a burst with
@@ -380,11 +416,12 @@ def write_markdown(out: dict[str, Any], results: Path) -> None:
     w, e = out["watcher"], out["routes"]
     det, rag, llm = out["detective"], out["rag"], out["llm"]
     L: list[str] = [
-        "# Phase 8 results (Part A)", "",
+        "# Phase 8 results", "",
         f"Model: **{out['model']}** (NVIDIA API). Passes: {len(out['passes'])} over the same 10 alerts. Reply limit {out['settings']['max_reply_tokens']} tokens.",
         f"Gate threshold {out['settings']['threshold']} / dismiss {out['settings']['dismiss']}, weights as in `.env` (not tuned for this run). "
         f"Mitigation {out['settings']['mitigation']}. Labels locked before any scoring.", "",
         "Every percentage shows its raw count. \"Uncertain\" labels and expectations are never scored right or wrong.", "",
+        CAVEATS,
         "## Watcher (per event)", "",
         "| Mode | Precision | Recall | F1 | False-positive rate | TP / FP / FN / TN |", "|---|---|---|---|---|---|",
     ]
@@ -467,6 +504,7 @@ def write_markdown(out: dict[str, Any], results: Path) -> None:
           f"Slices stopped and not counted: {len(llm['stopped_slices'])}" + (f" ({'; '.join(llm['stopped_slices'])})" if llm["stopped_slices"] else "") + ".",
           f"Unexpected alerts: {out['unexpected_alerts'] or 'none'}. Missing alerts: {out['missing_alerts'] or 'none'}.", "",
           earlier_4096(results), "",
+          *calibration_section(results),
           "Charts: `watcher.png`, `gate_scores.png`, `response_times.png`. Per alert and pass: `per_alert.csv`. All numbers: `metrics.json`.", "",
           LIMITATIONS]
     (results / "RESULTS.md").write_text("\n".join(L), encoding="utf-8")

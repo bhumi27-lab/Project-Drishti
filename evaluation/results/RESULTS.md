@@ -1,9 +1,19 @@
-# Phase 8 results (Part A)
+# Phase 8 results
 
 Model: **nvidia/nemotron-3.5-super-vl-120b-a12b** (NVIDIA API). Passes: 3 over the same 10 alerts. Reply limit 8192 tokens.
 Gate threshold 0.8 / dismiss 0.4, weights as in `.env` (not tuned for this run). Mitigation simulated. Labels locked before any scoring.
 
 Every percentage shows its raw count. "Uncertain" labels and expectations are never scored right or wrong.
+
+## Read this first
+
+- **Part of Drishti's 6/6 against Sigma-only's 4/6 is by construction.** The two scenarios only Drishti catches, PsExec (T1021.002)
+  and PowerShell (T1059), are caught by fallback checks written while looking at these same recordings, because none of the
+  14 Sigma rules fires on them. On attacks recorded elsewhere those checks may not fire.
+- **Zero false positives is partly by construction.** The background recordings were cut as stretches with zero Sigma hits,
+  kept 20 s away from any hit or attacker tool (`scripts/slice_logs.py`), so the rules could not fire on them. The fallback
+  checks and the Isolation Forest raised nothing there either, but the Isolation Forest was trained on these same recordings.
+- **Small sample.** 10 alerts from 6 scenarios: one alert moves a rate by 10 points. Read every rate as a rough indication.
 
 ## Watcher (per event)
 
@@ -110,6 +120,19 @@ Unexpected alerts: none. Missing alerts: none.
 
 An earlier run at a 4,096-token reply limit is kept apart in `runs/limit_4096/` and is not in these numbers (pass 1: 10 replies saved, 0 cut off, longest 3994 tokens; pass 2: 1 reply saved, 0 cut off, longest 1116 tokens; pass 2 stopped at T1021.002: 1 reply cut off at 4096 tokens). The limit was raised to 8,192 and every pass redone with the same settings.
 
+## Calibration and learned weights (Part B)
+
+Offline, from these runs (re-scoring reproduces 30/30). Leaving one scenario out at a time, on the 21 runs of the 7 alerts with an expected route:
+
+| Setting | Right on the left-out scenario | Acted alone where a person was expected | Sent to a person where auto was expected |
+|---|---|---|---|
+| Current (0.80, baseline weights) | 52% (11/21) | 0 | 10 |
+| Threshold fitted (0.675-0.702) | 71% (15/21) | 2 | 4 |
+| Threshold + weights fitted | 71% (15/21) | 2 | 4 |
+| Learned (logistic regression, proof of concept) | 52% (11/21) | 4 | 6 |
+
+Recommendation: keep 0.80 and the baseline weights. A lower threshold gains only by acting alone more, on a margin (-0.0027) smaller than one alert's pass-to-pass wobble, and learned weights change from fold to fold. Details: `CALIBRATION.md`.
+
 Charts: `watcher.png`, `gate_scores.png`, `response_times.png`. Per alert and pass: `per_alert.csv`. All numbers: `metrics.json`.
 
 ## Limitations
@@ -119,7 +142,10 @@ Charts: `watcher.png`, `gate_scores.png`, `response_times.png`. Per alert and pa
 - **Almost no harmless alerts.** All 6 alerts with a settled verdict are malicious; the other 4 are uncertain. So the Detective's
   "accuracy" here only shows whether it recognises attacks, not whether it would wrongly accuse harmless activity.
 - **The fallback checks were written from these same recordings.** Drishti's Watcher catches T1021.002, T1055 and T1059 only through
-  them, so its recall on these scenarios is better than it would be on new data. Sigma-only shows the rules alone.
+  them, so its recall on these scenarios is better than it would be on new data. Sigma-only shows the rules alone. Part of the
+  6/6 against 4/6 is therefore by construction.
+- **The background was chosen to have no rule hits.** `scripts/slice_logs.py` cut it as stretches with zero Sigma hits, 20 s away
+  from any hit or attacker tool, so zero false positives on it is partly by construction.
 - **The Isolation Forest was trained on these same background recordings.**
 - **One labeller.** The labels come from the process tree, reviewed by one person before scoring; 103 events stayed uncertain.
 - **The expected route of T1033 was changed** from section 8's "dismiss" to "human" before scoring (whoami runs in a burst with
