@@ -20,6 +20,13 @@ let trafficTimer = 0
 let incidentTimer = 0
 let inFlight = 0
 let runSeq = 0
+let epoch = 0 // bumped by a reset: a run started before it raises nothing
+
+/** The demo data is gone: stop the background loop and drop what was about to arrive. */
+export function forget() {
+  epoch++
+  Object.assign(loop, { running: false, played: 0 })
+}
 
 export function emit(e: LiveEvent) {
   for (const l of listeners) l(structuredClone(e))
@@ -84,6 +91,7 @@ function moved(inc: IncidentDetail, from: Stage | null) {
 
 async function runIncident(scenario: ScenarioId) {
   inFlight++
+  const started = epoch
   try {
     // The attack plays now (compressed); the Watcher merges its hits into one alert.
     const run = runScenario(scenario, Date.now())
@@ -96,6 +104,7 @@ async function runIncident(scenario: ScenarioId) {
     const logs = stored.filter((l) => run.logs.some((d) => d.timestamp === l.timestamp && d.message === l.message))
 
     await sleep(1500) // the queue waits for the alert to go quiet
+    if (epoch !== started) return
     const inc = raiseAlert(db, run, logs, Date.now())
     for (const l of logs) emit({ type: 'log', data: l }) // now carrying the alert id
     emit({ type: 'alert', data: inc.alert })

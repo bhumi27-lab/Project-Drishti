@@ -18,6 +18,13 @@ class ProposedAction(BaseModel):
     target: str = Field(min_length=1, description="IP, host, or host + ProcessGuid")
 
 
+class ProposedActionOut(ProposedAction):
+    """A proposed action as the API shows it. For kill_process: which process the ProcessGuid in ``target`` is."""
+
+    image: str | None = None
+    process_id: str | None = None  # Sysmon's ProcessId, from the alert's events
+
+
 class IncidentOut(BaseModel):
     id: str
     alert_id: str
@@ -30,7 +37,7 @@ class IncidentOut(BaseModel):
     confidence: float | None = Field(default=None, ge=0, le=1)
     decision: Decision | None = None
     status: IncidentStatus
-    proposed_action: ProposedAction | None = None
+    proposed_action: ProposedActionOut | None = None
     created_at: AwareDatetime
     closed_at: AwareDatetime | None = None
     reason: str | None = None  # while it waits for a person: why (gate decision, refused action, LLM down, ...)

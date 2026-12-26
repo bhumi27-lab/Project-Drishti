@@ -30,12 +30,20 @@ export function shortDateTime(iso: string): string {
   return `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}`
 }
 
-/** "+6.2s", "+4m", "+2h" between two ISO times. */
+/**
+ * "+37s", "+4m 12s", "+2h 5m" from one ISO time to another, never negative. Counted between the whole
+ * seconds `clockTime` shows, so it is exactly the difference of the two clock times on screen.
+ */
 export function elapsed(fromIso: string, toIso: string): string {
-  const s = (Date.parse(toIso) - Date.parse(fromIso)) / 1000
-  if (s < 60) return `+${s.toFixed(s < 10 ? 1 : 0)}s`
-  if (s < 3600) return `+${Math.round(s / 60)}m`
-  return `+${Math.round(s / 3600)}h`
+  const s = Math.max(0, Math.floor(Date.parse(toIso) / 1000) - Math.floor(Date.parse(fromIso) / 1000))
+  if (s < 60) return `+${s}s`
+  if (s < 3600) return `+${Math.floor(s / 60)}m ${s % 60}s`
+  return `+${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`
+}
+
+/** A 0-1 score cut (not rounded) to 3 decimals: 0.7996 reads 0.799, never as having reached 0.800. */
+export function formatScore(v: number): string {
+  return (Math.floor(Math.round(v * 10_000) / 10) / 1000).toFixed(3)
 }
 
 /** Local "14:00". */

@@ -8,7 +8,8 @@ from pydantic import AwareDatetime, BaseModel
 from app.db.live_models import Alert
 
 Severity = Literal["low", "medium", "high", "critical"]
-AlertStatus = Literal["new", "investigating", "closed"]
+# "awaiting_approval" is never stored: it is what "investigating" reads as while the incident waits for a person.
+AlertStatus = Literal["new", "investigating", "awaiting_approval", "closed"]
 
 
 class RuleHitOut(BaseModel):
@@ -48,7 +49,7 @@ class AlertOut(BaseModel):
     incident_id: UUID | None = None  # its investigation, once one is open
 
     @classmethod
-    def from_record(cls, rec: Alert, incident_id: UUID | None = None) -> "AlertOut":
+    def from_record(cls, rec: Alert, incident_id: UUID | None = None, awaiting_approval: bool = False) -> "AlertOut":
         return cls(
             id=rec.id,
             created_at=rec.created_at,
@@ -61,7 +62,7 @@ class AlertOut(BaseModel):
             severity=rec.severity,  # type: ignore[arg-type]
             detection=rec.detection,  # type: ignore[arg-type]
             anomaly_score=rec.anomaly_score,
-            status=rec.status,  # type: ignore[arg-type]
+            status="awaiting_approval" if awaiting_approval else rec.status,  # type: ignore[arg-type]
             first_seen=rec.first_seen,
             last_seen=rec.last_seen,
             event_ids=[UUID(i) for i in rec.event_ids],

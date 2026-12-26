@@ -21,7 +21,7 @@ Final-year BE Information Technology project, PES Modern College of Engineering,
 | DEFEND | **Bouncer** | Isolates the host, stops the process or blocks an IP. Simulated unless `MITIGATION_MODE=real` and the target is not allowlisted |
 
 The agents run as a LangGraph graph with shared state (`IncidentState`). Paused incidents are saved in PostgreSQL, so an
-analyst can approve, reject or escalate them later from the dashboard. The LLM is pluggable: **Ollama with Llama 3.2 3B**
+analyst can approve them (with or without the action), reject or escalate them later from the dashboard. The LLM is pluggable: **Ollama with Llama 3.2 3B**
 (local, the default) or **NVIDIA Nemotron** over its API (opt-in; alert text then leaves the machine).
 
 The original Phase I design is in [docs/Project_Drishti_Architectural_Diagrams.pdf](docs/Project_Drishti_Architectural_Diagrams.pdf);
@@ -100,6 +100,9 @@ Offline mode needs no internet. Only the LLM's answers are taken from the evalua
 with the current settings. The demo uses its own database, `drishti_demo`. To show and decide its incidents on the
 dashboard, start the backend on that database before `uvicorn` (`$env:POSTGRES_DB = "drishti_demo"`) and use the
 frontend with `.env.local`.
+
+To start again from an empty dashboard: **Settings → Reset demo data**, or `scripts\reset_demo.py` (set
+`$env:POSTGRES_DB` first for a database other than the one in `.env`). Simulated mode only; the audit log is kept.
 
 What it shows, with threshold 0.80 and the baseline weights:
 

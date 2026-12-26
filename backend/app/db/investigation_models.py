@@ -107,7 +107,7 @@ class Approval(Base):
     """One analyst decision on a paused investigation."""
 
     __tablename__ = "approvals"
-    __table_args__ = (CheckConstraint("decision IN ('approve', 'reject', 'escalate')", name="ck_approvals_decision"),)
+    __table_args__ = (CheckConstraint("decision IN ('approve', 'confirm', 'reject', 'escalate')", name="ck_approvals_decision"),)
 
     id: Mapped[uuid.UUID] = _id()
     investigation_id: Mapped[uuid.UUID] = _owner()

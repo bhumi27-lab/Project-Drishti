@@ -226,24 +226,24 @@ The scene is a pure function of loop time (`timeline.ts`). Reduced motion shows 
 - One small chart: threats over time (last 24 h)
 
 ### 6.3 Alerts (`/alerts`)
-Table of Watcher alerts with filters (severity, status, source IP).
+Table of Watcher alerts with filters (severity, status, source IP). The score column is the Isolation Forest (IF) score; an alert whose incident waits for a person shows "awaiting approval".
 
 ### 6.4 Investigations (`/investigations/:id`)
 For one incident:
-- Timeline of stages (Watcher → Detective → Gate → Bouncer/Human)
+- Timeline of stages (Watcher → Detective → Gate → Bouncer/Human): when each started and finished, from the alert's first event, taken from the audit trail
 - Detective reasoning summary, MITRE matches with similarity scores, related events
 - "Context requests" panel showing Detective → Watcher back-and-forth
-- Confidence breakdown (which factors contributed and the weights actually used)
+- Confidence breakdown (which factors contributed and the weights actually used); the anomaly value is the higher of the Sigma level score and the IF score (tooltip), the total shows 3 decimals
 - Action taken + audit entries
 
 ### 6.5 Approvals (`/approvals`)
-Queue of < 80% incidents. Each card shows the incident summary, confidence, the suggested action, and **Approve / Reject / Escalate** buttons. A click resumes the paused graph (`POST /approvals/{id}`); the card leaves only when the server answers: closed, or still waiting with the Bouncer's reason if it refused the action. A 409 (already decided, or being decided) shows one short line and the queue refreshes.
+Queue of < 80% incidents. Each card shows the incident summary, confidence, the suggested action, and **Approve / Approve, no action / Reject / Escalate** buttons ("no action" confirms the verdict without isolating or killing anything, and is offered only when an action is planned). A click resumes the paused graph (`POST /approvals/{id}`); the card leaves only when the server answers: closed, or still waiting with the Bouncer's reason if it refused the action. A 409 (already decided, or being decided) shows one short line and the queue refreshes.
 
 ### 6.6 Logs (`/logs`)
 Raw log explorer with search and a live-tail toggle.
 
 ### 6.7 Settings (`/settings`)
-Confidence threshold slider (default 80), mitigation mode (Simulated / Real, with a warning), simulator controls (start/stop, attack scenario). Real is only selectable when the server runs `MITIGATION_MODE=real`; no real firewall adapter is wired in, so in real mode the Bouncer refuses every action and a person decides (the UI says so).
+Confidence threshold slider (default 80), mitigation mode (Simulated / Real, with a warning), simulator controls (start/stop, attack scenario). Real is only selectable when the server runs `MITIGATION_MODE=real`; no real firewall adapter is wired in, so in real mode the Bouncer refuses every action and a person decides (the UI says so). **Reset demo data** (simulated mode only, with a confirm dialog; `scripts/reset_demo.py` from the terminal) clears logs, alerts, incidents, actions, approvals and blocks; the audit log is kept.
 
 ---
 
@@ -254,11 +254,11 @@ Confidence threshold slider (default 80), mitigation mode (Simulated / Real, wit
 | Table | Key columns |
 |---|---|
 | `logs` | id, timestamp, host, event_id (Sysmon EventID), process, parent_process, command_line, user, src_ip, dst_ip, raw (original XML), parsed (JSONB, all Sysmon fields), scenario (technique id / `background` / null), alert_id (nullable). Indexes: (host, timestamp), event_id |
-| `alerts` | id, created_at, log_ids[], host, src_ip, rule_hits[] (Sigma rule id, title, level), mitre_hints[] (technique ids from Sigma tags), anomaly_score, severity, status, scenario |
+| `alerts` | id, created_at, log_ids[], host, src_ip, rule_hits[] (Sigma rule id, title, level), mitre_hints[] (technique ids from Sigma tags), anomaly_score, severity, status (the API shows `awaiting_approval` while its incident waits for a person), scenario |
 | `investigations` | id (= `IncidentState.incident_id` and the graph's thread id), alert_id (unique), state (JSONB snapshot), stage, technique_id, technique_name, confidence, confidence_breakdown (JSONB), decision (auto/human/dismiss), status (open/blocked/approved/rejected/escalated/dismissed), summary, severity, proposed_action (JSONB), created_at, updated_at, closed_at |
 | `context_requests` | id, investigation_id, requested_by, query (JSONB), result_summary, created_at |
 | `actions` | id, investigation_id, type (block_ip/kill_process/isolate_host), target (IP / host / host + ProcessGuid), mode (simulated/real), executed_by (bouncer/analyst), success, detail, created_at |
-| `approvals` | id, investigation_id, analyst, decision, comment, created_at |
+| `approvals` | id, investigation_id, analyst, decision (approve/confirm/reject/escalate), comment, created_at |
 | `audit_log` | id (in order), investigation_id, seq (position in the incident's trail; unique with investigation_id), actor, event, input_summary, result, details (JSONB), created_at (when it happened) |
 | `blocklist` | ip, reason, investigation_id, created_at, expires_at |
 | `isolated_hosts` | id, host, reason, investigation_id, created_at, released_at |
@@ -297,7 +297,7 @@ watcher ─► detective ─┬─► confidence_gate ─┬─► bouncer ─�
 
 - No usable verdict (LLM down, two invalid replies) skips the gate and goes straight to `human_review`.
 - Every way into `human_review` passes `request_review`, which records the hand-over and its reason.
-- After `human_review` only `approve` reaches the Bouncer; `reject` and `escalate` end without an action.
+- After `human_review` only `approve` reaches the Bouncer; `confirm` ("Approve, no action"), `reject` and `escalate` end without an action.
 - Every step is checkpointed in PostgreSQL, so a paused or interrupted incident carries on after a restart.
 - **Automatic start** (`services/investigation_queue.py`, `AUTO_INVESTIGATE=true`): one incident per alert, never per event. It starts once the alert has had no new hit for `AUTO_INVESTIGATE_DELAY_SECONDS` (10, at most 5x that after the first hit), `AUTO_INVESTIGATE_WORKERS` (1) at a time, so a replay cannot outrun the LLM or its rate limit. The incident row is written when queued, so queued and interrupted incidents continue after a restart. The Detective checks the provider's health first: a provider that is down sends the incident to a person with the reason. A run that fails for any other reason also ends with a person, never with an action.
 
@@ -364,11 +364,12 @@ watcher ─► detective ─┬─► confidence_gate ─┬─► bouncer ─�
 | GET | `/api/v1/incidents` | list incidents, newest first (`status`, `limit`) |
 | GET | `/api/v1/incidents/{id}` | full investigation detail: alert, verdict, MITRE matches, gate breakdown, context requests, related events, actions, approvals, audit trail |
 | GET | `/api/v1/approvals` | pending approvals |
-| POST | `/api/v1/approvals/{id}` | approve / reject / escalate (`{decision, comment?, analyst?}`); resumes the paused graph and returns the incident afterwards (409 if it is not waiting or is being decided) |
+| POST | `/api/v1/approvals/{id}` | approve / confirm (approve, no action) / reject / escalate (`{decision, comment?, analyst?}`); resumes the paused graph and returns the incident afterwards (409 if it is not waiting or is being decided) |
 | GET | `/api/v1/actions` | mitigation history, refused attempts included |
 | GET | `/api/v1/stats` | dashboard tiles + chart data for the last 24 hourly buckets on the viewer's clock (`tz_offset_minutes` = JS `getTimezoneOffset()`) |
 | GET/PUT | `/api/v1/settings` | threshold, mitigation mode, `real_allowed`; PUT sends only what changes, lasts until the server restarts (`.env` is the default), audited as `settings_changed`; 409 for `real` unless the server runs `MITIGATION_MODE=real`, or a threshold below the dismiss threshold |
 | POST | `/api/v1/replay/start` / `stop` | start / stop the background replay (`{ speed }`, default 1× = real time; attacks play at least 10×); `GET /replay/status` |
+| POST | `/api/v1/demo/reset` | `{confirm: true}`: delete logs, alerts, investigations, actions, approvals, blocks and checkpoints, stop the replay, keep the audit log; returns the counts; 409 unless mitigation is simulated, or while an investigation runs |
 | POST | `/api/v1/replay/scenario` | splice one recorded attack into the stream now (`{ scenario: "T1003.001" }`) |
 | WS | `/api/v1/ws/events` | live events `{type, data}`: `log`, `alert`, `stage_change` (`{incident_id, from, to, at, incident}`; `from` null when opened, `to` `closed` at the end, backwards for a context request), `approval_needed` and `incident_closed` (the incident) |
 
@@ -662,3 +663,4 @@ Larger local models · more knowledge sources (CVE, threat intel feeds) · advan
 | 2026-12-25 | 8 | Part A done: labelled dataset (2,805 events by process origin, locked), `run_eval.py` sigma-only vs full with Nemotron (3 passes, 8,192-token replies after a cut-off at 4,096; that run kept apart), results, charts and a blank explanation sheet. Watcher: 6/6 scenarios vs Sigma-only 4/6, no alerts on background in either; Detective right technique 9/10 alerts (PsExec missed every pass), verdict 6/6; routes right 4/7 (T1003.001 auto 2 of 3 passes, every other alert to a person, scores 0.58-0.78); threshold and weights not changed. Calibration and weight learning not started; 623 backend tests pass |
 | 2026-12-25 | 8 | Part B done, offline from the saved runs (no new LLM calls): leave-one-scenario-out calibration and a logistic-regression proof of concept (`evaluation/calibrate.py`, re-scoring reproduces 30/30). Kept 0.80 and the baseline weights: fitted settings route more left-out runs as expected (15/21 vs 11/21) only by acting alone where a person was expected (2, learned 4, current 0). Caveats added to RESULTS.md: fallback checks and background slices make part of 6/6 vs 4/6 and the zero false positives by construction; small sample. Phase 8 done (the team still scores the explanation sheet); 626 backend tests pass |
 | 2026-12-25 | 9 | Phase 9 done: `scripts/run_demo.py` (4 scenes through the real app on `drishti_demo`, narration per step, `--offline` cached Nemotron replies of a Phase 8 pass / `--live`, routes computed with 0.80 and the baseline weights: LSASS auto 0.80, PsExec human 0.66, whoami human 0.62 with pass 1), README rewritten with a generated architecture image and screenshots, UI polish (sample-data chip in mock mode, "Auto-handled", honest local/Nemotron and simulated-action texts, empty states, reduced motion on the chart), `docs/report/` report material with a placeholder for the team's explanation scores; 626 backend tests pass, frontend builds and lints |
+| 2026-12-26 | 9 | Polish pass: "IF score" column and the combined anomaly value explained on the breakdown; alerts show "awaiting approval"; kill actions show image and PID (GUID in a tooltip); Reset demo data (Settings, `scripts/reset_demo.py`, simulated only, audit log kept); "Approve, no action" (`confirm`, migration `a9d3c6f1e2b8`); technique name as the page title; timeline shows start and finish from the alert's first event, matching the audit trail; gate total to 3 decimals; full audit lines on hover or click; 642 backend tests pass, frontend builds |

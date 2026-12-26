@@ -34,7 +34,7 @@ All components run on one machine. The only exception is Nemotron, which is used
 1. **Log source.** A replayer streams real recorded Sysmon attack logs over normal background Windows activity, event by event. The same path also accepts live events through `POST /api/v1/logs/ingest`. Every event becomes one `NormalizedEvent` and is saved in PostgreSQL. The original XML and every Sysmon field are kept.
 2. **Alert.** The Watcher checks each event, groups hits into an alert and broadcasts it over the WebSocket.
 3. **Investigation.** Once an alert has had no new hit for 10 s, a queue opens one incident for it and runs the LangGraph graph: Watcher → Detective (with up to 2 context loops) → Gate → Bouncer, human review or dismiss.
-4. **Dashboard.** Every stage change, approval request and closure is pushed to the dashboard over `/api/v1/ws/events`. The analyst approves, rejects or escalates from the Approvals page, and that resumes the paused graph.
+4. **Dashboard.** Every stage change, approval request and closure is pushed to the dashboard over `/api/v1/ws/events`. The analyst approves (with or without the action), rejects or escalates from the Approvals page, and that resumes the paused graph.
 
 ```
 watcher ─► detective ─┬─► confidence_gate ─┬─► bouncer ─► END
@@ -104,7 +104,7 @@ The full breakdown (signals, profile, weights actually used, contributions, the 
 
 ## 1.5 Human in the loop and audit
 
-- **Approvals.** The Approvals page lists each waiting incident with the reason it waits. Approve sends it to the Bouncer; reject or escalate ends it without an action. A per-incident PostgreSQL advisory lock stops two analysts, or an analyst and a worker, from deciding the same incident twice.
+- **Approvals.** The Approvals page lists each waiting incident with the reason it waits. Approve sends it to the Bouncer; "Approve, no action" confirms the verdict, and like reject and escalate ends it without an action. A per-incident PostgreSQL advisory lock stops two analysts, or an analyst and a worker, from deciding the same incident twice.
 - **Audit.** Every agent decision, hand-over, context request, action, approval and settings change is written to `audit_log`: who, what, when, an input summary and the result. Each entry is written exactly once.
 - **Runtime settings.** The threshold and mitigation mode can be changed from the Settings page until restart. Every change is audited, and `real` is refused unless the server itself runs with `MITIGATION_MODE=real`.
 

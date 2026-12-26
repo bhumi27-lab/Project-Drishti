@@ -1,4 +1,4 @@
-import { ArrowUpRight, Check, Loader2, X, type LucideIcon } from 'lucide-react'
+import { ArrowUpRight, Check, CheckCheck, Loader2, X, type LucideIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { statusOf } from '@/lib/errors'
 import { cn } from '@/lib/utils'
@@ -7,6 +7,7 @@ import { isWaiting, useDecide } from './hooks'
 
 const BUTTONS: { decision: ApprovalDecision; label: string; icon: LucideIcon; variant: 'default' | 'outline' | 'ghost'; className?: string }[] = [
   { decision: 'approve', label: 'Approve', icon: Check, variant: 'default' },
+  { decision: 'confirm', label: 'Approve, no action', icon: CheckCheck, variant: 'outline' },
   { decision: 'reject', label: 'Reject', icon: X, variant: 'outline' },
   { decision: 'escalate', label: 'Escalate', icon: ArrowUpRight, variant: 'ghost', className: 'text-text-muted' },
 ]
@@ -24,8 +25,11 @@ function failure(err: unknown): string {
   }
 }
 
-/** Approve / Reject / Escalate for one pending incident. Used on Approvals and on the Investigation page. */
-export function ApprovalActions({ incidentId, className }: { incidentId: string; className?: string }) {
+/**
+ * Approve / Reject / Escalate for one pending incident. Used on Approvals and on the Investigation page.
+ * "Approve, no action" is offered when there is an action to leave out: without one, Approve does nothing either.
+ */
+export function ApprovalActions({ incidentId, hasAction, className }: { incidentId: string; hasAction: boolean; className?: string }) {
   const decide = useDecide()
   const chosen = decide.isPending ? decide.variables.decision : null
   const refused = decide.isSuccess && isWaiting(decide.data)
@@ -33,7 +37,7 @@ export function ApprovalActions({ incidentId, className }: { incidentId: string;
 
   return (
     <div className={cn('flex flex-wrap gap-2', className)}>
-      {BUTTONS.map(({ decision, label, icon: Icon, variant, className: extra }) => (
+      {BUTTONS.filter((b) => hasAction || b.decision !== 'confirm').map(({ decision, label, icon: Icon, variant, className: extra }) => (
         <Button
           key={decision}
           variant={variant}

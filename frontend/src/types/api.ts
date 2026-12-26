@@ -31,6 +31,16 @@ export interface ApprovalRequest {
   analyst?: string
 }
 
+/** POST /demo/reset (schemas.demo.ResetOut): how many rows were deleted. */
+export interface ResetCounts {
+  logs: number
+  alerts: number
+  investigations: number
+  actions: number
+  approvals: number
+  containment: number // blocked IPs, isolated hosts, killed processes
+}
+
 export interface StageCount {
   processed: number // last 24 h
   active: number // right now

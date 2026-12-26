@@ -44,7 +44,7 @@ export default function Investigation() {
             <div className="min-w-0 space-y-5">
               {inc.confidence_breakdown && <ConfidencePanel breakdown={inc.confidence_breakdown} />}
               <ActionPanel incident={inc} />
-              <AuditTrail entries={inc.audit} />
+              <AuditTrail entries={inc.audit} since={inc.alert.first_seen} />
             </div>
           </div>
         </>

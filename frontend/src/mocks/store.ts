@@ -1,11 +1,11 @@
 // In-memory backend (request/response half). Only lib/api.ts should import this.
 import type {
   Action, Alert, AlertQuery, ApprovalRequest, Incident, IncidentDetail, IncidentQuery, Log, LogQuery, Page, ReplayRun, ReplayScenario, ReplayStatus,
-  ReplayStart, ScenarioId, Settings, SettingsUpdate, Stage, Stats,
+  ReplayStart, ResetCounts, ScenarioId, Settings, SettingsUpdate, Stage, Stats,
 } from '@/types'
 import { ApiError } from '@/lib/errors'
 import { db } from './db'
-import { emit, inject, loop } from './emitter'
+import { emit, forget, inject, loop } from './emitter'
 import { resolve, toSummary } from './pipeline'
 import { SCENARIO_IDS, scenarioData } from './sysmon'
 
@@ -52,7 +52,7 @@ export function decide(id: string, { decision, comment, analyst }: ApprovalReque
   if (inc.stage !== 'human' || inc.status !== 'open') {
     throw new ApiError(409, 'this incident is not waiting for a decision (already decided, or still running)')
   }
-  const outcome = ({ approve: 'approved', reject: 'rejected', escalate: 'escalated' } as const)[decision]
+  const outcome = ({ approve: 'approved', confirm: 'confirmed', reject: 'rejected', escalate: 'escalated' } as const)[decision]
   resolve(db, inc, outcome, analyst ?? 'analyst', comment ?? null, Date.now())
   // Announced as the backend does: an approval passes the Bouncer on its way to closed.
   const now = new Date().toISOString()
@@ -110,6 +110,24 @@ export function updateSettings(patch: SettingsUpdate): Settings {
   }
   db.settings = { ...db.settings, ...patch }
   return db.settings
+}
+
+/** POST /demo/reset: empty everything the pipeline made. Simulated mode only, as on the server. */
+export function resetDemo(): ResetCounts {
+  if (db.settings.mitigation_mode !== 'simulated') throw new ApiError(409, 'demo data can only be reset while mitigation is simulated')
+  const actions = db.incidents.flatMap((i) => i.actions)
+  const counts = {
+    logs: db.logs.length,
+    alerts: db.alerts.length,
+    investigations: db.incidents.length,
+    actions: actions.length,
+    approvals: db.incidents.reduce((n, i) => n + i.approvals.length, 0),
+    containment: actions.filter((a) => a.success).length,
+  }
+  db.logs.length = db.alerts.length = db.incidents.length = 0
+  db.scenarioOf.clear()
+  forget()
+  return counts
 }
 
 export function listScenarios(): ReplayScenario[] {

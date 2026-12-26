@@ -37,10 +37,17 @@ EventHandler = Callable[[NormalizedEvent, LogOut], Awaitable[None]]
 
 
 class EventPipeline:
-    def __init__(self, session_factory: "sessionmaker[Session]", hub: EventHub, on_event: EventHandler | None = None) -> None:
+    def __init__(self, session_factory: "sessionmaker[Session]", hub: EventHub, on_event: EventHandler | None = None,
+                 on_reset: Callable[[], None] | None = None) -> None:
         self._session_factory = session_factory
         self._hub = hub
         self._on_event = on_event
+        self._on_reset = on_reset
+
+    def reset(self) -> None:
+        """The stored data was deleted: the event handler drops what it remembers about it."""
+        if self._on_reset is not None:
+            self._on_reset()
 
     def persist(self, event: NormalizedEvent) -> LogOut:
         """Store one event (blocking; ``process`` runs it in a worker thread)."""
@@ -109,4 +116,4 @@ def get_event_pipeline() -> EventPipeline:
     watcher = WatcherLite(
         SessionLocal, hub, rules, fallback_techniques_from_manifest(REPLAY_DIR), anomaly=load_anomaly_model(), on_alert=on_alert
     )
-    return EventPipeline(SessionLocal, hub, on_event=watcher.handle)
+    return EventPipeline(SessionLocal, hub, on_event=watcher.handle, on_reset=watcher.forget)

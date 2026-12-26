@@ -44,6 +44,13 @@ def _verdict(d: dict[str, Any]) -> Summary:
     return f"{d.get('provider')}/{d.get('model')}, attempt {d.get('attempt')}", f"{verdict} -> {d.get('route')}"
 
 
+def _reviewed(d: dict[str, Any]) -> Summary:
+    if d.get("decision") != "confirm":
+        return d.get("decision"), d.get("comment")
+    note = "verdict confirmed, no action taken"
+    return "approve, no action", f"{note}: {d['comment']}" if d.get("comment") else note
+
+
 SUMMARIES: dict[str, Callable[[dict[str, Any]], Summary]] = {
     "alert_opened": lambda d: (f"alert {d.get('alert_id')} on {d.get('host')}: {d.get('rule_title')} ({d.get('severity')}, {d.get('hits')} hits)",
                                f"{d.get('events')} events and {d.get('chains')} process chains loaded"),
@@ -67,7 +74,7 @@ SUMMARIES: dict[str, Callable[[dict[str, Any]], Summary]] = {
     "no_action": lambda d: (None, d.get("reason")),
     "dismissed": lambda d: (f"confidence {_num(d.get('confidence'))}", d.get("reason")),
     "awaiting_review": lambda d: (d.get("reason"), "waiting for an analyst"),
-    "reviewed": lambda d: (d.get("decision"), d.get("comment")),
+    "reviewed": _reviewed,
     "run_failed": lambda d: (None, d.get("reason")),
 }
 

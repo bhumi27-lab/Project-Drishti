@@ -38,6 +38,18 @@ def main_process(events: list[dict[str, Any]]) -> tuple[str, str | None] | None:
     return guid, image[guid]
 
 
+def process_id_of(events: list[dict[str, Any]], guid: str) -> str | None:
+    """The ProcessId Sysmon logged next to this ProcessGuid (the newest event that has it), or None."""
+    wanted = guid.upper()
+    for e in reversed(events):
+        parsed = e.get("parsed") or {}
+        if (parsed.get("ProcessGuid") or "").upper() == wanted:
+            return parsed.get("ProcessId")
+        if (parsed.get("SourceProcessGuid") or parsed.get("SourceProcessGUID") or "").upper() == wanted:
+            return parsed.get("SourceProcessId")
+    return None
+
+
 def remote_ip(parsed: dict[str, Any], src: str | None, dst: str | None) -> str | None:
     """The other end of a Sysmon network connection, as seen from the host that logged it."""
     ip = parse_ip(dst if str(parsed.get("Initiated")).lower() == "true" else src)

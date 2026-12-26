@@ -24,7 +24,7 @@ export function IncidentHeader({ incident: i }: { incident: IncidentDetail }) {
         <p className="mt-1 font-mono text-xs text-text-muted">
           {i.host} · {i.alert_id} · {shortDateTime(i.created_at)}
         </p>
-        {pending && <ApprovalActions incidentId={i.id} className="mt-4" />}
+        {pending && <ApprovalActions incidentId={i.id} hasAction={i.proposed_action !== null} className="mt-4" />}
       </div>
       {i.confidence !== null && (
         <div className="flex items-center gap-3 sm:flex-col sm:gap-1">

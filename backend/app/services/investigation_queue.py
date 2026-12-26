@@ -27,7 +27,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.config import get_settings
 from app.schemas.alert import AlertOut
-from app.services.incident_service import IncidentBusy, IncidentService
+from app.services.incident_service import IncidentBusy, IncidentGone, IncidentService
 
 log = logging.getLogger(__name__)
 
@@ -157,6 +157,8 @@ class InvestigationQueue:
             self.service().run(incident_id)
         except IncidentBusy:
             log.info("investigation %s is already being worked on elsewhere; skipped", incident_id)
+        except IncidentGone:
+            log.info("investigation %s no longer exists (the data was reset); skipped", incident_id)
         except Exception as exc:
             if self._stop.is_set():
                 return
@@ -166,6 +168,23 @@ class InvestigationQueue:
                 self.service().hand_to_human(incident_id, reason)
             except Exception:
                 log.exception("investigation %s could not be handed to a person either; it is retried after a restart", incident_id)
+
+    def clear(self) -> None:
+        """Drop everything queued and remembered: the demo data was reset, so those alerts are gone."""
+        dropped = 0
+        while True:
+            try:
+                self._queue.get_nowait()
+            except queue.Empty:
+                break
+            dropped += 1
+        with self._lock:
+            self._seen.clear()
+            self._hits.clear()
+            self._alert_of.clear()
+        with self._idle:
+            self._pending -= dropped
+            self._idle.notify_all()
 
     def wait_idle(self, timeout: float) -> bool:
         """True once nothing is queued or running (for tests and scripts)."""

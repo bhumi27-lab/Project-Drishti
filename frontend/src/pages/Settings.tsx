@@ -1,5 +1,6 @@
 import { EmptyState } from '@/components/common/EmptyState'
 import { PageShell } from '@/components/layout/PageShell'
+import { DemoDataCard } from '@/features/settings/DemoDataCard'
 import { ReplayCard } from '@/features/settings/ReplayCard'
 import { useSettings } from '@/features/settings/hooks'
 import { ModeCard } from '@/features/settings/ModeCard'
@@ -21,7 +22,10 @@ export default function Settings() {
         </div>
       ) : (
         <div className="grid max-w-4xl gap-5 lg:grid-cols-2">
-          <ThresholdCard value={data.confidence_threshold} />
+          <div className="space-y-5">
+            <ThresholdCard value={data.confidence_threshold} />
+            <DemoDataCard simulated={data.mitigation_mode === 'simulated'} />
+          </div>
           <div className="space-y-5">
             <ModeCard mode={data.mitigation_mode} realAllowed={data.real_allowed} />
             <ReplayCard />

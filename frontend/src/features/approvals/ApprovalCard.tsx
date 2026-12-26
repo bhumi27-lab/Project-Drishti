@@ -5,7 +5,7 @@ import { ConfidenceRing } from '@/components/agents/ConfidenceRing'
 import { SeverityDot } from '@/components/common/SeverityDot'
 import { api } from '@/lib/api'
 import { formatPct, timeAgo } from '@/lib/format'
-import { ACTION, targetLabel, techniqueLabel } from '@/lib/incident'
+import { ACTION, actionTarget, techniqueLabel } from '@/lib/incident'
 import { qk } from '@/lib/queryKeys'
 import { shortHost } from '@/lib/sysmon'
 import type { Incident } from '@/types'
@@ -17,6 +17,7 @@ export function ApprovalCard({ incident: i, now }: { incident: Incident; now: nu
   const detail = useQuery({ queryKey: qk.incident(i.id), queryFn: () => api.incident(i.id) })
   const action = i.proposed_action
   const ActionIcon = action ? ACTION[action.type].icon : null
+  const target = action ? actionTarget(action) : null
 
   return (
     <article className="flex h-full flex-col gap-4 rounded-2xl border border-warning/25 bg-card/50 p-5">
@@ -43,16 +44,16 @@ export function ApprovalCard({ incident: i, now }: { incident: Incident; now: nu
 
       {detail.data?.verdict?.reasoning && <p className="line-clamp-2 border-l-2 border-border pl-3 text-sm text-text-muted">{detail.data.verdict.reasoning}</p>}
 
-      {action && (
+      {action && target && (
         <div className="flex items-center gap-3 rounded-xl bg-surface/70 px-3 py-2.5 text-sm">
-          {ActionIcon && <ActionIcon className="size-4 text-primary" />}
-          <span className="text-text">{ACTION[action.type].label}</span>
-          <span className="truncate font-mono text-xs text-text-muted">{targetLabel(action.type, action.target)}</span>
+          {ActionIcon && <ActionIcon className="size-4 shrink-0 text-primary" />}
+          <span className="shrink-0 whitespace-nowrap text-text">{ACTION[action.type].label}</span>
+          <span className="min-w-0 truncate font-mono text-xs text-text-muted" title={target.title}>{target.label}</span>
         </div>
       )}
 
       <footer className="mt-auto flex flex-wrap items-center justify-between gap-3">
-        <ApprovalActions incidentId={i.id} />
+        <ApprovalActions incidentId={i.id} hasAction={action !== null} />
         <Link to={`/investigations/${i.id}`} className="inline-flex items-center gap-1 text-xs text-text-muted hover:text-text">
           Investigation <ArrowRight className="size-3.5" />
         </Link>

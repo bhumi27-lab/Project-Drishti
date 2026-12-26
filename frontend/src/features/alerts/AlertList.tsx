@@ -7,10 +7,11 @@ import { shortHost } from '@/lib/sysmon'
 import { cn } from '@/lib/utils'
 import type { Alert, AlertStatus } from '@/types'
 
-const STATUS: Record<AlertStatus, string> = {
-  new: 'text-primary',
-  investigating: 'text-warning',
-  closed: 'text-text-muted',
+const STATUS: Record<AlertStatus, { label: string; tone: string }> = {
+  new: { label: 'new', tone: 'text-primary' },
+  investigating: { label: 'investigating', tone: 'text-text' },
+  awaiting_approval: { label: 'awaiting approval', tone: 'text-warning' },
+  closed: { label: 'closed', tone: 'text-text-muted' },
 }
 
 const shortId = (id: string) => (id.length > 12 ? id.slice(0, 8) : id)
@@ -27,7 +28,9 @@ export function AlertList({ alerts, now }: { alerts: Alert[]; now: number }) {
           <tr>
             <th className="py-3 pr-3 pl-5 font-normal">Host</th>
             <th className="px-3 font-normal">Rules</th>
-            <th className="w-36 px-3 font-normal">Anomaly</th>
+            <th className="w-36 px-3 font-normal" title="Isolation Forest score. The gate’s anomaly signal also counts the Sigma rule level.">
+              IF score
+            </th>
             <th className="px-3 font-normal">Status</th>
             <th className="pr-5 pl-3 text-right font-normal">Time</th>
           </tr>
@@ -71,7 +74,7 @@ export function AlertList({ alerts, now }: { alerts: Alert[]; now: number }) {
                   </span>
                 )}
               </td>
-              <td className={cn('hidden text-xs md:table-cell md:px-3', STATUS[a.status])}>{a.status}</td>
+              <td className={cn('hidden text-xs whitespace-nowrap md:table-cell md:px-3', STATUS[a.status].tone)}>{STATUS[a.status].label}</td>
               <td className="text-right text-xs text-text-muted md:pr-5 md:pl-3">
                 <span className="inline-flex items-center gap-2 tabular-nums">
                   {timeAgo(a.created_at, now)}

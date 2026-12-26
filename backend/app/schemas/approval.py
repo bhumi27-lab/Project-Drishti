@@ -4,11 +4,12 @@ from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, Field
 
-ApprovalDecision = Literal["approve", "reject", "escalate"]
+# "confirm" is the dashboard's "Approve, no action": the verdict is right, but nothing is to be executed.
+ApprovalDecision = Literal["approve", "confirm", "reject", "escalate"]
 
 
 class ApprovalRequest(BaseModel):
-    """Body of POST /approvals/{id}."""
+    """Body of POST /approvals/{id}. Only "approve" reaches the Bouncer."""
 
     decision: ApprovalDecision
     comment: str | None = Field(default=None, max_length=2000)

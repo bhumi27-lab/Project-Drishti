@@ -61,6 +61,7 @@ export default function Alerts() {
           options={[
             { value: 'all', label: 'All' },
             { value: 'investigating', label: 'Investigating' },
+            { value: 'awaiting_approval', label: 'Awaiting approval' },
             { value: 'closed', label: 'Closed' },
           ]}
         />

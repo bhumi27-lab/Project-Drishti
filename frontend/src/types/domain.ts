@@ -6,7 +6,8 @@ export type AgentId = 'watcher' | 'detective' | 'gate' | 'bouncer'
 export type Stage = AgentId | 'human' | 'closed'
 export type Decision = 'auto' | 'human' | 'dismiss'
 export type IncidentStatus = 'open' | 'blocked' | 'approved' | 'rejected' | 'escalated' | 'dismissed'
-export type AlertStatus = 'new' | 'investigating' | 'closed'
+/** awaiting_approval = its investigation is waiting for a person. */
+export type AlertStatus = 'new' | 'investigating' | 'awaiting_approval' | 'closed'
 export type ActionType = 'block_ip' | 'kill_process' | 'isolate_host'
 export type SuggestedAction = ActionType | 'none'
 export type MitigationMode = 'simulated' | 'real'
@@ -186,6 +187,8 @@ export interface ContextRequest {
 export interface ProposedAction {
   type: ActionType
   target: string // IP, host, or host + ProcessGuid
+  image?: string | null // kill_process: the process, and its PID from the events
+  process_id?: string | null
 }
 
 /** What the Bouncer did (schemas.action.ActionOut). Always simulated unless MITIGATION_MODE=real. */
@@ -199,7 +202,8 @@ export interface Action extends ProposedAction {
   created_at: string
 }
 
-export type ApprovalDecision = 'approve' | 'reject' | 'escalate'
+/** confirm = "Approve, no action": the verdict is right, nothing is to be done. */
+export type ApprovalDecision = 'approve' | 'confirm' | 'reject' | 'escalate'
 
 export interface Approval {
   id: string

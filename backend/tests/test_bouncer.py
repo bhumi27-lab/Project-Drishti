@@ -15,7 +15,7 @@ from app.db.investigation_models import Action, BlockedIp, IsolatedHost, KilledP
 from app.db.session import SessionLocal
 from app.ingest.normalize import normalize_file
 from app.mitigation.guard import refusal, same_host
-from app.mitigation.planner import main_process, plan_action
+from app.mitigation.planner import main_process, plan_action, process_id_of
 from app.schemas.action import PlannedAction
 from app.services.event_pipeline import REPLAY_DIR
 from app.services.log_service import save_event
@@ -214,6 +214,15 @@ def test_kill_targets_a_process_from_the_alerts_events(clean_db) -> None:
 def test_the_latest_process_wins_a_tie() -> None:
     events = [{"process": p, "parsed": {"ProcessGuid": g}} for p, g in (("a", "{A}"), ("b", "{B}"))]
     assert main_process(events) == ("{B}", "b") and main_process([{"parsed": {}}]) is None
+
+
+def test_the_pid_comes_from_the_events_that_name_the_process() -> None:
+    events = [{"parsed": {"ProcessGuid": "{AA}", "ProcessId": "10"}},
+              {"parsed": {"SourceProcessGUID": "{BB}", "SourceProcessId": "20"}},
+              {"parsed": {"ProcessGuid": "{aa}", "ProcessId": "11"}}, {"parsed": None}]
+    assert process_id_of(events, "{aa}") == "11"  # the newest, case aside
+    assert process_id_of(events, "{BB}") == "20"
+    assert process_id_of(events, "{CC}") is None
 
 
 def test_block_ip_targets_the_other_end_of_the_processs_connections(clean_db) -> None:

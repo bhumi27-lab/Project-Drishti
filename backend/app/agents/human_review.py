@@ -56,5 +56,5 @@ def human_review(state: IncidentState) -> dict[str, Any]:
 
 
 def after_human(state: IncidentState) -> Literal["bouncer", "end"]:
-    """Only an explicit approval reaches the Bouncer. Rejected and escalated incidents end without an action."""
+    """Only "approve" reaches the Bouncer. Confirmed without action, rejected and escalated incidents end without one."""
     return "bouncer" if (state.get("review") or {}).get("decision") == "approve" else "end"
