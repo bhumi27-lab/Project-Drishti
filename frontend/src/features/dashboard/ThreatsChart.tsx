@@ -1,3 +1,4 @@
+import { useReducedMotion } from 'framer-motion'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis, type TooltipContentProps } from 'recharts'
 import { hourLabel } from '@/lib/format'
 import type { Stats } from '@/types'
@@ -24,6 +25,7 @@ export function ThreatsChart({ data }: { data?: Stats['threats_24h'] }) {
     return { label: hourLabel(d.hour), range: `${hourLabel(d.hour)}–${hourLabel(end)}`, count: d.count }
   })
   const total = points.reduce((n, p) => n + p.count, 0)
+  const still = useReducedMotion() ?? false
 
   return (
     <section className="self-start rounded-2xl border border-border/70 bg-card/40 p-5">
@@ -46,7 +48,7 @@ export function ThreatsChart({ data }: { data?: Stats['threats_24h'] }) {
                 cursor={{ fill: 'color-mix(in oklab, var(--primary) 10%, transparent)' }}
                 isAnimationActive={false}
               />
-              <Bar dataKey="count" fill="var(--primary)" radius={[4, 4, 0, 0]} maxBarSize={24} activeBar={{ fill: 'var(--primary-light)' }} />
+              <Bar dataKey="count" isAnimationActive={!still} fill="var(--primary)" radius={[4, 4, 0, 0]} maxBarSize={24} activeBar={{ fill: 'var(--primary-light)' }} />
             </BarChart>
           </ResponsiveContainer>
         ) : (

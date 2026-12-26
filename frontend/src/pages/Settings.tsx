@@ -11,7 +11,9 @@ export default function Settings() {
   return (
     <PageShell>
       {isError ? (
-        <EmptyState agent="bouncer" title="Can't load settings" />
+        <EmptyState agent="bouncer" title="Can't load settings">
+          Is the backend running?
+        </EmptyState>
       ) : !data ? (
         <div className="grid gap-5 lg:grid-cols-2">
           <div className="h-48 animate-pulse rounded-2xl bg-card/50" />

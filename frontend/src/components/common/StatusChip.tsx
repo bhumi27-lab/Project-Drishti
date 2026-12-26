@@ -10,7 +10,7 @@ const TONE = {
 }
 
 const STATUS: Record<Exclude<IncidentStatus, 'open'>, { label: string; tone: keyof typeof TONE }> = {
-  blocked: { label: 'Blocked', tone: 'threat' },
+  blocked: { label: 'Auto-handled', tone: 'threat' },
   approved: { label: 'Approved', tone: 'success' },
   rejected: { label: 'Rejected', tone: 'muted' },
   escalated: { label: 'Escalated', tone: 'primary' },

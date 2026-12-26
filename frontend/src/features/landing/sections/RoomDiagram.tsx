@@ -93,7 +93,7 @@ export function RoomDiagram() {
       ref={ref}
       viewBox={`0 0 ${L.w} ${L.h}`}
       role="img"
-      aria-label="Your network: logs from ssh, web and firewall flow to Drishti, which uses Ollama, PostgreSQL and ChromaDB inside the network. External AI APIs stay outside, crossed out."
+      aria-label="Your network: logs from ssh, web and firewall flow to Drishti, which uses Ollama, PostgreSQL and ChromaDB inside the network. External AI APIs stay outside, crossed out (the Nemotron API is an opt-in exception)."
       className="mx-auto h-auto w-full max-w-sm overflow-visible lg:max-w-none"
     >
       <defs>

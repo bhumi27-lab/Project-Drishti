@@ -29,7 +29,7 @@ export function StatTiles({ stats }: { stats?: Stats }) {
   const tiles: Tile[] = [
     { label: 'Logs processed', value: stats.logs_processed, to: '/logs' },
     { label: 'Threats detected', value: stats.threats_detected, to: '/investigations', agent: 'watcher', active: true },
-    { label: 'Auto-blocked', value: stats.auto_blocked, to: '/investigations?status=blocked', agent: 'bouncer' },
+    { label: 'Auto-handled', value: stats.auto_blocked, to: '/investigations?status=blocked', agent: 'bouncer' },
     { label: 'Awaiting approval', value: waiting, to: '/approvals', agent: 'analyst', active: waiting > 0, warn: waiting > 0 },
   ]
 

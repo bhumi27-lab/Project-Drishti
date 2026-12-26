@@ -79,11 +79,15 @@ export default function Alerts() {
       </div>
 
       {isError ? (
-        <EmptyState agent="watcher" title="Can't load alerts" />
+        <EmptyState agent="watcher" title="Can't load alerts">
+          Is the backend running?
+        </EmptyState>
       ) : !data ? (
         <div className="h-96 animate-pulse rounded-2xl bg-card/50" />
       ) : data.length === 0 ? (
-        <EmptyState agent="watcher" title="No alerts match" />
+        <EmptyState agent="watcher" title="No alerts match">
+          Try another filter, or run a scenario from Settings.
+        </EmptyState>
       ) : (
         <AlertList alerts={data} now={now} />
       )}

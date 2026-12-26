@@ -26,7 +26,10 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-EVAL_DB = "drishti_eval"
+# The evaluation uses drishti_eval; scripts/run_demo.py sets DRISHTI_HARNESS_DB=drishti_demo. No other database is allowed.
+EVAL_DB = os.environ.get("DRISHTI_HARNESS_DB", "drishti_eval")
+if EVAL_DB not in ("drishti_eval", "drishti_demo"):
+    raise RuntimeError(f"DRISHTI_HARNESS_DB must be drishti_eval or drishti_demo, not {EVAL_DB!r}")
 
 if "app.core.config" in sys.modules:
     raise RuntimeError("import evaluation/harness.py before any app module: it sets the database")
@@ -208,10 +211,13 @@ def masked(node: Callable[[Any], Any]) -> Callable[[Any], Any]:
     return run
 
 
-def run_slice(slice_file: str, provider: Any, retriever: Any, *, delay_seconds: float, speed: float) -> dict[str, Any]:
+def run_slice(slice_file: str, provider: Any, retriever: Any, *, delay_seconds: float, speed: float,
+              hub: RecordingHub | None = None, fresh: bool = True) -> dict[str, Any]:
     """Replay one slice live into an empty ``drishti_eval`` and investigate every alert it raises.
 
     ``speed`` 1 keeps the recording's own gaps (each at most 2 s, as the app's replayer does).
+    ``hub`` may print as it goes (the demo); ``fresh=False`` keeps earlier slices' incidents (the demo; the
+    evaluation always starts clean). Only the alerts this slice raised are returned.
     """
     from functools import partial
 
@@ -226,8 +232,12 @@ def run_slice(slice_file: str, provider: Any, retriever: Any, *, delay_seconds: 
     from app.services.investigation_queue import InvestigationQueue
     from app.services.replay_service import plan_delays
 
-    empty_database()
-    hub, saver = RecordingHub(), open_checkpointer()
+    if fresh:
+        empty_database()
+    else:
+        require_eval_database()
+    hub = hub or RecordingHub()
+    saver = open_checkpointer()
     detective = masked(detective_node(Detective(provider, known_attack_techniques()), retriever, HealthCheck(provider)))
     graph = build_graph(watcher=watch, detective=detective, fetch_context=fetch_context, gate=partial(decide, settings=get_settings()),
                         bouncer=respond, checkpointer=saver)
@@ -250,6 +260,7 @@ def run_slice(slice_file: str, provider: Any, retriever: Any, *, delay_seconds: 
     queue.start()
     try:
         started = datetime.now(UTC)
+        hub.seen.clear()
         asyncio.run(play())
         replay_done = datetime.now(UTC)
         if not queue.wait_idle(3600):
@@ -271,7 +282,10 @@ def _collect(hub: RecordingHub) -> list[dict[str, Any]]:
     """Every alert the slice raised, with its investigation (``verdict`` etc. None if it never got one)."""
     with SessionLocal() as db:
         out = []
+        announced = {d["id"] for _, kind, d in hub.seen if kind == "alert"}  # this slice's alerts only
         for alert, inv in db.execute(select(Alert, Investigation).outerjoin(Investigation, Investigation.alert_id == Alert.id).order_by(Alert.created_at)).all():
+            if str(alert.id) not in announced:
+                continue
             logs = {str(r.id): r for r in db.scalars(select(Log).where(Log.id.in_(alert.event_ids)))}
             alert_info = {
                 "key": alert.correlation_key,
@@ -279,6 +293,7 @@ def _collect(hub: RecordingHub) -> list[dict[str, Any]]:
                 "record_times": {logs[i].parsed["EventRecordID"]: logs[i].timestamp.isoformat() for i in alert.event_ids if i in logs},
                 "rule_hits": alert.rule_hits, "hints": alert.mitre_hints, "anomaly_score": alert.anomaly_score, "severity": alert.severity,
                 "alert_at": min(at for at, kind, d in hub.seen if kind == "alert" and d["id"] == str(alert.id)).isoformat(),
+            "rule_title": alert.rule_title, "host": alert.host,
                 "hit_count": alert.hit_count, "detection": alert.detection,
             }
             if inv is None:

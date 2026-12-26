@@ -1,8 +1,9 @@
-import { Menu, ShieldCheck, TriangleAlert } from 'lucide-react'
+import { Database, Menu, ShieldCheck, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { useSettings } from '@/features/settings/hooks'
+import { USE_MOCKS } from '@/lib/constants'
 import { useLiveStatus } from '@/lib/live'
 import { cn } from '@/lib/utils'
 import type { MitigationMode } from '@/types'
@@ -23,6 +24,19 @@ function ModeChip({ mode }: { mode: MitigationMode }) {
     >
       <Icon className="size-3.5" />
       <span className="hidden sm:inline">{real ? 'Real' : 'Simulated'}</span>
+    </span>
+  )
+}
+
+/** Mock mode: every page shows recorded sample data, not a backend. */
+function SampleDataChip() {
+  return (
+    <span
+      className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs text-text-muted"
+      title="Recorded sample data, no backend. Set VITE_USE_MOCKS=false to use the API."
+    >
+      <Database className="size-3.5" />
+      <span className="hidden sm:inline">Sample data (offline)</span>
     </span>
   )
 }
@@ -63,6 +77,7 @@ export function Topbar() {
       <h1 className="truncate text-[15px] font-medium tracking-tight text-text">{title}</h1>
 
       <div className="ml-auto flex items-center gap-3">
+        {USE_MOCKS && <SampleDataChip />}
         {settings && <ModeChip mode={settings.mitigation_mode} />}
         <LiveIndicator live={connected} />
       </div>

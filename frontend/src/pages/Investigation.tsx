@@ -23,7 +23,9 @@ export default function Investigation() {
       </Link>
 
       {isError ? (
-        <EmptyState agent="detective" title="Incident not found" />
+        <EmptyState agent="detective" title="Incident not found">
+          Open it again from Investigations.
+        </EmptyState>
       ) : isPending ? (
         <div className="space-y-5">
           <div className="h-36 animate-pulse rounded-2xl bg-card/50" />

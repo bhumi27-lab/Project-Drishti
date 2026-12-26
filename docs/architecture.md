@@ -1,36 +1,38 @@
 # Architecture
 
-Source of truth: [PROJECT_PLAN.md](PROJECT_PLAN.md) and
-[Project_Drishti_Architectural_Diagrams.pdf](Project_Drishti_Architectural_Diagrams.pdf).
+Source of truth: [PROJECT_PLAN.md](PROJECT_PLAN.md). Image: [images/architecture.png](images/architecture.png).
+Full write-up: [report/01_architecture.md](report/01_architecture.md). Phase I diagrams:
+[Project_Drishti_Architectural_Diagrams.pdf](Project_Drishti_Architectural_Diagrams.pdf) (see
+[report/04_changes_from_phase1.md](report/04_changes_from_phase1.md) for what changed).
 
 ## Pipeline
 
 ```mermaid
 flowchart LR
-    L[Logs] --> W[Watcher<br/>SEE]
+    L[Sysmon logs<br/>replay / ingest] --> W[Watcher<br/>SEE]
     W --> D[Detective<br/>UNDERSTAND]
     D -- needs context, max 2 --> W
     D --> G{Confidence Gate<br/>DECIDE}
-    G -- "> 80%" --> B[Bouncer<br/>DEFEND]
-    G -- "< 80%" --> H[Human analyst]
+    G -- "≥ 0.80, malicious,<br/>all core evidence" --> B[Bouncer<br/>DEFEND, simulated]
+    G -- "otherwise" --> H[Human analyst]
     H -- approve --> B
-    G -- low & benign --> X[Dismiss]
+    G -- "< 0.40 & benign" --> X[Dismiss, logged]
     W <--> PG[(PostgreSQL)]
     D <--> C[(ChromaDB<br/>MITRE ATT&CK)]
-    D <--> O[Ollama<br/>Llama 3.2 3B]
+    D <--> P[LLMProvider<br/>Ollama Llama 3.2 3B default<br/>or Nemotron API opt-in]
 ```
 
 ## Components
 
 | Stage | Module | Role |
 |---|---|---|
-| Watcher | `backend/app/agents/watcher.py` | Rules + Isolation Forest, dedup, history from PostgreSQL |
-| Detective | `backend/app/agents/detective.py` | MITRE RAG + LLM verdict as strict JSON |
-| Confidence Gate | `backend/app/agents/confidence_gate.py` | Weighted score, routes auto / human / dismiss |
-| Bouncer | `backend/app/agents/bouncer.py` | Executes mitigation through an adapter (simulated by default) |
-| Orchestration | `backend/app/orchestration/` | LangGraph graph and shared `IncidentState` |
+| Watcher | `backend/app/agents/watcher.py`, `anomaly.py` | Sigma rules (+ fallback checks) and Isolation Forest, correlation per host + technique, `fetch_context` from PostgreSQL |
+| Detective | `backend/app/agents/detective.py` | MITRE RAG + LLM verdict as strict, validated JSON |
+| Confidence Gate | `backend/app/agents/confidence_gate.py` | Weighted score with redistribution, disagreement guard, profiles and the fail-safe; routes auto / human / dismiss |
+| Bouncer | `backend/app/agents/bouncer.py`, `mitigation/` | Simulated `block_ip` / `kill_process` / `isolate_host`, allowlist guard |
+| Orchestration | `backend/app/orchestration/` | LangGraph graph, shared `IncidentState`, PostgreSQL checkpoints |
 
 ## Safety
 
-Mitigation is simulated by default. Real adapters are disabled unless `MITIGATION_MODE=real`,
-and localhost, the gateway and allowlisted IPs are never blocked.
+Mitigation is simulated by default. `MITIGATION_MODE=real` has no working adapter in this prototype, so the Bouncer refuses
+every action there. Allowlisted IPs and hosts, loopback and the machine Drishti runs on are never acted on.
