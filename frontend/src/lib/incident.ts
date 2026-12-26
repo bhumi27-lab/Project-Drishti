@@ -1,7 +1,7 @@
 import { Ban, OctagonX, Unplug, type LucideIcon } from 'lucide-react'
 import type { GlyphAgent } from '@/components/agents/AgentGlyph'
-import type { ActionType, Actor, AuditEntry, Decision, Incident, RelatedEvent, SignalName } from '@/types'
-import { EVENT_NAME, baseName } from './sysmon'
+import type { ActionType, Actor, AuditEntry, Decision, Incident, ProposedAction, RelatedEvent, SignalName } from '@/types'
+import { EVENT_NAME, baseName, shortHost } from './sysmon'
 
 /** The character currently holding the incident, or the one that closed it. */
 export function handlerOf(i: Pick<Incident, 'stage' | 'decision' | 'status'>): GlyphAgent {
@@ -30,11 +30,12 @@ export const ACTION: Record<ActionType, { label: string; icon: LucideIcon }> = {
   isolate_host: { label: 'Isolate host', icon: Unplug },
 }
 
-/** "host {GUID}" -> "host" + the process it names, for display. */
-export function targetLabel(type: ActionType, target: string): string {
-  if (type !== 'kill_process') return target
-  const [host, guid] = target.split(' ')
-  return guid ? `${host} · ${guid}` : target
+/** What an action is aimed at, as a person reads it. `title` keeps the full identifier for a tooltip. */
+export function actionTarget(a: ProposedAction): { label: string; title: string } {
+  const [host, guid] = a.target.split(' ')
+  if (a.type !== 'kill_process' || !guid) return { label: a.target, title: a.target }
+  const process = [baseName(a.image), a.process_id && `PID ${a.process_id}`].filter(Boolean).join(' · ')
+  return { label: `${process || 'unnamed process'} · ${shortHost(host)}`, title: `ProcessGuid ${guid} on ${host}` }
 }
 
 /** The gate's decision as a colour: green = Bouncer acted, amber = a human decides. */

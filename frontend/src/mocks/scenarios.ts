@@ -66,6 +66,12 @@ interface Analysis {
 
 const guidOf = (e: MockEvent) => e.parsed.ProcessGuid ?? e.parsed.SourceProcessGuid ?? e.parsed.SourceProcessGUID ?? ''
 const host = (e: MockEvent) => e.host.toLowerCase()
+const killOf = (e: MockEvent): ProposedAction => ({
+  type: 'kill_process',
+  target: `${host(e)} ${guidOf(e)}`,
+  image: e.process,
+  process_id: e.parsed.ProcessId ?? e.parsed.SourceProcessId ?? null,
+})
 
 const ANALYSIS: Record<ScenarioId, Analysis> = {
   'T1003.001': {
@@ -131,7 +137,7 @@ const ANALYSIS: Record<ScenarioId, Analysis> = {
       context_query: null,
       agrees_with_hint: true,
     },
-    action: (e) => ({ type: 'kill_process', target: `${host(e)} ${guidOf(e)}` }),
+    action: (e) => killOf(e),
   },
   T1055: {
     anomaly_score: 0.6554,
@@ -164,7 +170,7 @@ const ANALYSIS: Record<ScenarioId, Analysis> = {
       context_query: null,
       agrees_with_hint: true,
     },
-    action: (e) => ({ type: 'kill_process', target: `${host(e)} ${guidOf(e)}` }),
+    action: (e) => killOf(e),
   },
 }
 

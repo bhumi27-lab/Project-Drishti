@@ -244,3 +244,21 @@ def test_both_providers_reject_the_same_bad_reply() -> None:
     a = Detective(via_ollama(bad), KNOWN).assess(ALERT, HINT, [EVENT])
     b = Detective(via_nemotron(bad), KNOWN).assess(ALERT, HINT, [EVENT])
     assert a.route == b.route == "human" and a.errors == b.errors
+
+
+def test_a_reasoning_model_gets_room_to_think_and_answer() -> None:
+    """Nemotron's thinking counts towards the reply limit: it ran out before the answer at 1,024 tokens and once at 4,096 (Phase 8)."""
+    sent: list[dict] = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        if request.url.path.endswith("/api/chat"):
+            return httpx.Response(200, json={"message": {"content": json.dumps(verdict())}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(verdict())}}]})
+
+    transport = httpx.MockTransport(reply)
+    nemotron = NemotronProvider(SecretStr("k"), "m", "https://nvidia.test/v1", transport=transport)
+    ollama = OllamaProvider("http://ollama.test", "m", transport=transport)
+    for provider in (nemotron, ollama):
+        assert Detective(provider, KNOWN).assess(ALERT, HINT, [EVENT]).route == "gate"
+    assert sent[0]["max_tokens"] == sent[1]["options"]["num_predict"] == 8192

@@ -2,7 +2,7 @@
 // every call goes to the real /api/v1.
 import type {
   Action, Alert, AlertQuery, ApprovalRequest, Incident, IncidentDetail, IncidentQuery, Log, LogQuery, Page, ReplayRun, ReplayScenario,
-  ReplayStart, ReplayStatus, ScenarioId, Settings, SettingsUpdate, Stats,
+  ReplayStart, ReplayStatus, ResetCounts, ScenarioId, Settings, SettingsUpdate, Stats,
 } from '@/types'
 import { withIncident } from './adapters'
 import { API_BASE, USE_MOCKS } from './constants'
@@ -64,4 +64,5 @@ export const api = {
   replayStatus: () => (USE_MOCKS ? mock((s) => s.replayStatus()) : http<ReplayStatus>('/replay/status')),
   replayStart: (body: ReplayStart = {}) => (USE_MOCKS ? mock((s) => s.replayStart(body)) : http<ReplayStatus>('/replay/start', post(body))),
   replayStop: () => (USE_MOCKS ? mock((s) => s.replayStop()) : http<ReplayStatus>('/replay/stop', post({}))),
+  resetDemo: () => (USE_MOCKS ? mock((s) => s.resetDemo()) : http<ResetCounts>('/demo/reset', post({ confirm: true }))),
 }

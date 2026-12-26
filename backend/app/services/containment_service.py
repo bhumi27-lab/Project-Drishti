@@ -75,6 +75,12 @@ class ContainmentFilter:
         self._generation = -1
         self._lock = threading.Lock()
 
+    def forget(self) -> None:
+        """Drop the cached blocks and the processes dropped so far."""
+        with self._lock:
+            self._dropped_processes.clear()
+            self._snapshot, self._loaded_at = None, float("-inf")
+
     def _current(self) -> Containment | None:
         """The cached blocks, or None when they must be reloaded."""
         fresh = self._generation == _generation and self._clock() - self._loaded_at < REFRESH_SECONDS

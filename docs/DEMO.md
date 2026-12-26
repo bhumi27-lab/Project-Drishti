@@ -1,5 +1,8 @@
 # Demo: run a real attack and watch it get caught
 
+> This is the Phase I demo slice. For the final scripted demo (`scripts/run_demo.py`), see "Run the demo" in the [README](../README.md).
+> The start commands below still apply. Since Phase 7 every page uses the real backend when `VITE_USE_MOCKS=false`.
+
 One slice, end to end: **Run scenario** -> recorded Sysmon attack is replayed -> events saved in PostgreSQL -> **Logs** updates live -> Sigma catches it -> alert appears live on **Alerts**.
 No LLM, Gate or Bouncer in this slice. Every page except Logs, Alerts and Run scenario still shows mock data.
 

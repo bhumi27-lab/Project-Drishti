@@ -1,0 +1,319 @@
+{
+ "mode": "full",
+ "pass": 2,
+ "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+ "labels_locked_at": "2026-12-18T18:46:13+00:00",
+ "settings": {
+  "max_reply_tokens": 8192,
+  "timeout_seconds": 180.0,
+  "threshold": 0.8,
+  "dismiss": 0.4,
+  "delay_seconds": 10.0,
+  "weights_default": {
+   "anomaly": 0.3,
+   "mitre": 0.3,
+   "llm": 0.3,
+   "history": 0.1
+  },
+  "weights_sigma_precise": {
+   "anomaly": 0.2,
+   "mitre": 0.4,
+   "llm": 0.3,
+   "history": 0.1
+  },
+  "mitigation": "simulated"
+ },
+ "summary": {
+  "llm_calls": 1,
+  "health_checks": 1,
+  "ended_because": {
+   "stop": 1
+  },
+  "llm_seconds": 25.6
+ },
+ "calls": [
+  {
+   "at": "2026-12-25T07:43:56.594116+00:00",
+   "kind": "health",
+   "seconds": 0.39,
+   "status": 200
+  },
+  {
+   "at": "2026-12-25T07:43:57.000824+00:00",
+   "kind": "chat",
+   "seconds": 25.6,
+   "status": 200,
+   "finish_reason": "stop",
+   "usage": {
+    "prompt_tokens": 2812,
+    "completion_tokens": 2149,
+    "total_tokens": 4961,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "completion_tokens_details": {
+     "reasoning_tokens": 1934
+    }
+   },
+   "reply": "{\"technique_id\": \"T1003.001\", \"technique_name\": \"OS Credential Dumping: LSA Secrets\", \"is_malicious\": true, \"confidence\": 0.85, \"reasoning\": \"On win-dc-469 (a domain controller), ATTACKRANGE\\\\Administrator ran PsExec.exe with -s to execute 'reg save HKLM\\\\security\\\\policy\\\\secrets' to a temp file, dumping the SECURITY hive/LSA secrets; a second PsExec launched cmd.exe via \\\\\\\\localhost. This is local credential access, not lateral movement, so the Sigma hint's T1021.002 (SMB/Windows Admin Shares) does not fit—there is no remote target and the sensitive action is secret dumping.\", \"suggested_action\": \"isolate_host\", \"needs_more_context\": false, \"context_query\": null, \"agrees_with_hint\": false}",
+   "reasoning_chars": 6996
+  }
+ ],
+ "rag_searches": [
+  "Process creation, process PsExec.exe, started by cmd.exe, command line: C:\\project\\project\\project\\bin\\PsExec.exe  -accepteula -s reg save HKLM\\security\\policy\\secrets C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\secrets .\nProcess creation, process PsExec.exe, started by cmd.exe, command line: C:\\PSTools\\PsExec.exe  \\\\localhost -accepteula -c C:\\Windows\\System32\\cmd.exe ."
+ ],
+ "semantic_only": [
+  [
+   {
+    "technique_id": "T1569.002",
+    "similarity": 0.5139
+   },
+   {
+    "technique_id": "T1218.003",
+    "similarity": 0.4726
+   },
+   {
+    "technique_id": "T1134.004",
+    "similarity": 0.4692
+   },
+   {
+    "technique_id": "T1218.004",
+    "similarity": 0.4659
+   },
+   {
+    "technique_id": "T1546.007",
+    "similarity": 0.4602
+   },
+   {
+    "technique_id": "T1057",
+    "similarity": 0.4509
+   },
+   {
+    "technique_id": "T1547.001",
+    "similarity": 0.4491
+   },
+   {
+    "technique_id": "T1546.001",
+    "similarity": 0.4446
+   },
+   {
+    "technique_id": "T1059.003",
+    "similarity": 0.4433
+   },
+   {
+    "technique_id": "T1218.011",
+    "similarity": 0.4394
+   }
+  ]
+ ],
+ "slice": "attacks/T1021.002.xml",
+ "events": 10,
+ "started": "2026-12-25T07:43:33.100077+00:00",
+ "replay_done": "2026-12-25T07:43:44.555088+00:00",
+ "match_errors": 0,
+ "arrived": {
+  "148763": "2026-12-25T07:43:33.102077+00:00",
+  "149306": "2026-12-25T07:43:34.235665+00:00",
+  "150242": "2026-12-25T07:43:36.233879+00:00",
+  "150807": "2026-12-25T07:43:38.234190+00:00",
+  "151087": "2026-12-25T07:43:38.433989+00:00",
+  "151946": "2026-12-25T07:43:40.438231+00:00",
+  "155125": "2026-12-25T07:43:44.507725+00:00",
+  "152289": "2026-12-25T07:43:42.447511+00:00",
+  "152325": "2026-12-25T07:43:42.470120+00:00",
+  "155115": "2026-12-25T07:43:44.445539+00:00"
+ },
+ "incidents": [
+  {
+   "key": "T1021",
+   "records": [
+    "152325",
+    "155125"
+   ],
+   "record_times": {
+    "152325": "2026-12-25T07:43:42.470120+00:00",
+    "155125": "2026-12-25T07:43:44.507725+00:00"
+   },
+   "rule_hits": [
+    {
+     "hits": 2,
+     "level": "low",
+     "title": "PsExec tool execution",
+     "status": null,
+     "rule_id": null,
+     "tactics": [],
+     "detection": "fallback",
+     "rule_file": null,
+     "techniques": [
+      "T1021.002"
+     ]
+    }
+   ],
+   "hints": [
+    "T1021.002"
+   ],
+   "anomaly_score": 0.6306,
+   "severity": "low",
+   "alert_at": "2026-12-25T07:43:42.544024+00:00",
+   "hit_count": 2,
+   "detection": "fallback",
+   "stages": [
+    {
+     "at": "2026-12-25T07:43:42.562090+00:00",
+     "to": "watcher"
+    },
+    {
+     "at": "2026-12-25T07:43:54.920679+00:00",
+     "to": "detective"
+    },
+    {
+     "at": "2026-12-25T07:44:22.792621+00:00",
+     "to": "gate"
+    },
+    {
+     "at": "2026-12-25T07:44:22.991298+00:00",
+     "to": "human"
+    }
+   ],
+   "verdict": {
+    "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "route": "gate",
+    "errors": [],
+    "reason": "verdict ready for the Confidence Gate",
+    "attempts": 1,
+    "provider": "nemotron",
+    "reasoning": "On win-dc-469 (a domain controller), ATTACKRANGE\\Administrator ran PsExec.exe with -s to execute 'reg save HKLM\\security\\policy\\secrets' to a temp file, dumping the SECURITY hive/LSA secrets; a second PsExec launched cmd.exe via \\\\localhost. This is local credential access, not lateral movement, so the Sigma hint's T1021.002 (SMB/Windows Admin Shares) does not fit—there is no remote target and the sensitive action is secret dumping.",
+    "confidence": 0.85,
+    "latency_ms": 25610,
+    "is_malicious": true,
+    "technique_id": "T1003.001",
+    "context_query": null,
+    "technique_name": "OS Credential Dumping: LSASS Memory",
+    "agrees_with_hint": false,
+    "suggested_action": "isolate_host",
+    "needs_more_context": false
+   },
+   "mitre_matches": [
+    {
+     "technique_id": "T1021.002",
+     "full_name": "Remote Services: SMB/Windows Admin Shares",
+     "source": "hint",
+     "similarity": 0.242
+    },
+    {
+     "technique_id": "T1569.002",
+     "full_name": "System Services: Service Execution",
+     "source": "semantic",
+     "similarity": 0.5139
+    },
+    {
+     "technique_id": "T1218.003",
+     "full_name": "System Binary Proxy Execution: CMSTP",
+     "source": "semantic",
+     "similarity": 0.4726
+    },
+    {
+     "technique_id": "T1134.004",
+     "full_name": "Access Token Manipulation: Parent PID Spoofing",
+     "source": "semantic",
+     "similarity": 0.4692
+    }
+   ],
+   "context_requests": 0,
+   "decision": "human",
+   "status": "open",
+   "stage": "human",
+   "confidence": 0.6648,
+   "breakdown": {
+    "reason": "0.66 is between 0.40 and 0.80",
+    "profile": "default",
+    "signals": {
+     "llm": {
+      "value": 0.85,
+      "detail": "malicious, confidence 0.85",
+      "weight": 0.3333,
+      "contribution": 0.2833
+     },
+     "mitre": {
+      "value": 0.5139,
+      "detail": "best match T1569.002",
+      "weight": 0.3333,
+      "contribution": 0.1713
+     },
+     "anomaly": {
+      "value": 0.6306,
+      "detail": "Isolation Forest",
+      "weight": 0.3333,
+      "contribution": 0.2102
+     },
+     "history": {
+      "value": null,
+      "detail": "no reviewed incident on this host yet",
+      "weight": 0.0,
+      "contribution": 0.0
+     }
+    },
+    "decision": "human",
+    "threshold": 0.8,
+    "confidence": 0.6648,
+    "disagreement": {
+     "gap": 0.3361,
+     "low": "mitre",
+     "high": "llm",
+     "limit": 0.5,
+     "flagged": false
+    },
+    "is_malicious": true,
+    "missing_core": [],
+    "profile_weights": {
+     "llm": 0.3,
+     "mitre": 0.3,
+     "anomaly": 0.3,
+     "history": 0.1
+    },
+    "dismiss_threshold": 0.4
+   },
+   "proposed_action": {
+    "ip": null,
+    "host": "win-dc-469.attackrange.local",
+    "type": "isolate_host",
+    "image": null,
+    "target": "win-dc-469.attackrange.local",
+    "process_guid": null
+   },
+   "actions": [],
+   "audit": [
+    {
+     "actor": "watcher",
+     "event": "alert_opened",
+     "at": "2026-12-25T07:43:54.759098+00:00"
+    },
+    {
+     "actor": "detective",
+     "event": "mitre_retrieved",
+     "at": "2026-12-25T07:43:56.594116+00:00"
+    },
+    {
+     "actor": "detective",
+     "event": "verdict",
+     "at": "2026-12-25T07:44:22.598754+00:00"
+    },
+    {
+     "actor": "gate",
+     "event": "gate_decision",
+     "at": "2026-12-25T07:44:22.803220+00:00"
+    },
+    {
+     "actor": "gate",
+     "event": "action_planned",
+     "at": "2026-12-25T07:44:22.803220+00:00"
+    },
+    {
+     "actor": "orchestrator",
+     "event": "awaiting_review",
+     "at": "2026-12-25T07:44:22.992995+00:00"
+    }
+   ]
+  }
+ ]
+}

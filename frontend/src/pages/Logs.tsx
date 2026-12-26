@@ -61,11 +61,15 @@ export default function Logs() {
       </div>
 
       {isError ? (
-        <EmptyState agent="watcher" title="Can't load logs" />
+        <EmptyState agent="watcher" title="Can't load logs">
+          Is the backend running?
+        </EmptyState>
       ) : !data ? (
         <div className="h-128 animate-pulse rounded-2xl bg-card/50" />
       ) : data.items.length === 0 ? (
-        <EmptyState agent="watcher" title="No logs match" />
+        <EmptyState agent="watcher" title="No logs match">
+          Try another filter, or start a replay in Settings.
+        </EmptyState>
       ) : (
         <div className="overflow-hidden rounded-2xl border border-border/70 bg-card/40">
           <ul className="max-h-[calc(100vh-14rem)] overflow-y-auto py-2">

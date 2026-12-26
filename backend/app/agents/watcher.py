@@ -34,7 +34,7 @@ from app.schemas.context import ContextQuery
 from app.schemas.event import NormalizedEvent
 from app.schemas.log import LogOut
 from app.services import context_service
-from app.services.alert_service import incident_ids
+from app.services.alert_service import incident_links
 from app.services.event_hub import EventHub
 
 log = logging.getLogger(__name__)
@@ -161,6 +161,10 @@ class WatcherLite:
     def match_errors(self) -> int:
         """Sigma rule evaluation errors so far (counted and logged once per rule by the engine)."""
         return self._rules.match_errors
+
+    def forget(self) -> None:
+        """Forget the recent events kept for Tier-2 windows (the stored data was reset)."""
+        self._recent.clear()
 
     # --- detection (pure) ------------------------------------------------------
 
@@ -309,7 +313,8 @@ class WatcherLite:
             db.execute(update(Log).where(Log.id == event.id, Log.alert_id.is_(None)).values(alert_id=alert.id))
             db.commit()
             db.refresh(alert)
-            return AlertOut.from_record(alert, incident_id=incident_ids(db, [alert.id]).get(alert.id))  # later hits: it may have one
+            link = incident_links(db, [alert.id]).get(alert.id)  # later hits: it may have one
+            return AlertOut.from_record(alert, *link) if link else AlertOut.from_record(alert)
 
 
 MAX_STATE_EVENTS = 100  # of an alert's events, the newest this many travel in the graph state (hit_count has the total)

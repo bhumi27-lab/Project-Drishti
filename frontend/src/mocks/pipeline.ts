@@ -15,7 +15,7 @@ export interface MockDb {
   seq: Record<string, number>
 }
 
-export type Resolution = 'approved' | 'rejected' | 'escalated'
+export type Resolution = 'approved' | 'confirmed' | 'rejected' | 'escalated' // confirmed = approve, no action
 
 const ID_BASE: Record<string, number> = { LOG: 50000, ALR: 2200, INC: 1040, ACT: 700, APR: 300, AUD: 9000, CTX: 400 }
 const iso = (ms: number) => new Date(ms).toISOString()
@@ -159,6 +159,7 @@ export function route(db: MockDb, inc: IncidentDetail, t: number) {
     close(inc, 'dismissed', t)
   } else {
     inc.stage = 'human'
+    inc.alert.status = 'awaiting_approval'
     inc.reason = inc.confidence_breakdown?.reason ?? 'the gate does not decide alone'
     audit(db, inc, t, 'orchestrator', 'awaiting_review', inc.reason, 'waiting for an analyst')
   }
@@ -191,14 +192,15 @@ export function act(db: MockDb, inc: IncidentDetail, t: number) {
 
 /** Analyst decides a waiting incident. Shared by the seed and the Approvals page. */
 export function resolve(db: MockDb, inc: IncidentDetail, outcome: Resolution, analyst: string, comment: string | null, at: number): Approval {
-  const decision = ({ approved: 'approve', rejected: 'reject', escalated: 'escalate' } as const)[outcome]
+  const decision = ({ approved: 'approve', confirmed: 'confirm', rejected: 'reject', escalated: 'escalate' } as const)[outcome]
   const approval: Approval = { id: nextId(db, 'APR'), incident_id: inc.id, analyst, decision, comment, created_at: iso(at) }
   inc.approvals.push(approval)
-  audit(db, inc, at, analyst, 'reviewed', decision, comment)
+  const none = `verdict confirmed, no action taken${comment ? `: ${comment}` : ''}`
+  audit(db, inc, at, analyst, 'reviewed', decision === 'confirm' ? 'approve, no action' : decision, decision === 'confirm' ? none : comment)
   if (outcome === 'approved') {
     inc.stage = 'bouncer'
     execute(db, inc, at + 800, 'analyst')
   }
-  close(inc, outcome, at + 800)
+  close(inc, outcome === 'confirmed' ? 'approved' : outcome, at + 800)
   return approval
 }

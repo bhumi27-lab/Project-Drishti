@@ -1,0 +1,66 @@
+﻿item,events,explanation,right_technique_1_5,evidence_cited_1_5,action_justified_1_5,rater,notes
+E01,"[2235118] Sysmon 1: powershell.exe | ""C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"" -NoProfile -EC VwByAGkAdABlAC0ASABvAHMAdAAgADUAOAAwADYAZABlA
+[2235136] Sysmon 1: powershell.exe | ""C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"" -NoProfile -E VwByAGkAdABlAC0ASABvAHMAdAAgAGQAOQBhAGIAMABjAG
+[2235154] Sysmon 1: powershell.exe | ""C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"" -NoProfile -En VwByAGkAdABlAC0ASABvAHMAdAAgADYAOAA1AGEAZAA5A
+[2235174] Sysmon 1: powershell.exe | ""C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"" -NoProfile -Enc VwByAGkAdABlAC0ASABvAHMAdAAgAGYANwAwADMAZABh
+[2235194] Sysmon 1: powershell.exe | ""C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"" -NoProfile -Enco VwByAGkAdABlAC0ASABvAHMAdAAgADgAYwAyAGQAYQB
+[2235212] Sysmon 1: powershell.exe | ""C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"" -NoProfile -Encod VwByAGkAdABlAC0ASABvAHMAdAAgAGIAYQA4ADMANw
+[2235232] Sysmon 1: powershell.exe | ""C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"" -NoProfile -Encode VwByAGkAdABlAC0ASABvAHMAdAAgADUAOQBmADYAZ
+[2235250] Sysmon 1: powershell.exe | ""C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"" -NoProfile -Encoded VwByAGkAdABlAC0ASABvAHMAdAAgAGEANgAyADYA
+(+5 more)",(no alert was raised for these events),,,,,
+E02,"[40521] Sysmon 8: artifact_trickbot_ryuk.exe -> C:\Windows\System32\gpupdate.exe
+[40533] Sysmon 8: gpupdate.exe -> C:\Windows\System32\lsass.exe","T1055 | malicious (0.90) | action: isolate_host
+Three remote-thread creation events occurred on win-dc-177.attackrange.local: artifact_trickbot_ryuk.exe injected a thread into gpupdate.exe (events 1 and 3), and gpupdate.exe then injected a thread into lsass.exe (event 2). This confirms process injection via remote thread creation (T1055). The process name is a TrickBot/Ryuk artifact and the lsass.exe target on a domain controller indicates malicious activity with potential credential access.",,,,,
+E03,[40532] Sysmon 10: gpupdate.exe -> C:\Windows\system32\lsass.exe,"Potential Credential Dumping Activity Via LSASS (medium). Tags: T1003.001, credential-access",,,,,
+E04,[40532] Sysmon 10: gpupdate.exe -> C:\Windows\system32\lsass.exe,"T1003.001 | malicious (0.88) | action: isolate_host
+Sysmon event ID 10 shows gpupdate.exe opened lsass.exe with granted_access 0x1fffff (PROCESS_ALL_ACCESS), which is consistent with reading LSASS memory for credential dumping. The related process chain shows gpupdate.exe was launched by artifact_trickbot_ryuk.exe, a clearly malicious executable named after TrickBot and Ryuk, confirming this is not legitimate admin activity. The Sigma hint for T1003.001 is supported by the events, while the process injection matches are less relevant.",,,,,
+E05,"[4439] Sysmon 1: schtasks.exe | schtasks /create /tn ""T1053_005_OnLogon"" /sc onlogon /tr ""cmd.exe /c calc.exe""
+[4456] Sysmon 1: schtasks.exe | schtasks /create /tn ""T1053_005_OnStartup"" /sc onstart /ru system /tr ""cmd.exe /c calc.exe""
+[4487] Sysmon 1: schtasks.exe | SCHTASKS /Create /SC ONCE /TN spawn /TR C:\windows\system32\cmd.exe /ST 20:10
+[4518] Sysmon 1: schtasks.exe | SCHTASKS /Create /S localhost /RU DOMAIN\user /RP At0micStrong /TN ""Atomic task"" /TR ""C:\windows\system32\cmd.exe"" /SC d","Scheduled Task Creation Via Schtasks.EXE (low). Tags: T1053.005, 1u, 2013-08-001, execution, persistence, privilege-escalation",,,,,
+E06,[4598] Sysmon 1: powershell.exe | PowerShell -NoProfile -NonInteractive -ExecutionPolicy Unrestricted -EncodedCommand UABvAHcAZQByAFMAaABlAGwAbAAgAC0ATgBv,(no alert was raised for these events),,,,,
+E07,"[4383] Sysmon 1: whoami.exe | ""C:\Windows\system32\whoami.exe""
+[4452] Sysmon 1: whoami.exe | whoami","Whoami Utility Execution (low). Tags: T1033, 2016-03-001, discovery",,,,,
+E08,"[40521] Sysmon 8: artifact_trickbot_ryuk.exe -> C:\Windows\System32\gpupdate.exe
+[40533] Sysmon 8: gpupdate.exe -> C:\Windows\System32\lsass.exe",(no alert was raised for these events),,,,,
+E09,"[4383] Sysmon 1: whoami.exe | ""C:\Windows\system32\whoami.exe""","T1033 | malicious (0.64) | action: none
+whoami.exe was created by powershell.exe running an -encodedcommand that imports a custom module from C:\project\invoke-project\Invoke-Project\Invoke-Project.psd1. whoami.exe is a system owner/user discovery utility, which matches T1033. The obfuscated, encoded PowerShell wrapper and non-standard module path indicate this is not routine administrative use, so the Sigma hint's T1033 mapping is supported by the events.",,,,,
+E10,"[4439] Sysmon 1: schtasks.exe | schtasks /create /tn ""T1053_005_OnLogon"" /sc onlogon /tr ""cmd.exe /c calc.exe""
+[4456] Sysmon 1: schtasks.exe | schtasks /create /tn ""T1053_005_OnStartup"" /sc onstart /ru system /tr ""cmd.exe /c calc.exe""
+[4487] Sysmon 1: schtasks.exe | SCHTASKS /Create /SC ONCE /TN spawn /TR C:\windows\system32\cmd.exe /ST 20:10
+[4518] Sysmon 1: schtasks.exe | SCHTASKS /Create /S localhost /RU DOMAIN\user /RP At0micStrong /TN ""Atomic task"" /TR ""C:\windows\system32\cmd.exe"" /SC d","T1053.005 | malicious (0.93) | action: isolate_host
+Four schtasks.exe process creation events on win-dc-893.attackrange.local show scheduled tasks being created to run calc.exe and cmd.exe at logon, startup, once, and daily, including one running as SYSTEM and another with domain credentials. The related process chain shows an encoded PowerShell command invoking a project module before cmd.exe launches schtasks.exe, indicating automated adversary activity rather than legitimate administration. This matches T1053.005 Scheduled Task/Job: Scheduled Task.",,,,,
+E11,"[152325] Sysmon 1: PsExec.exe | C:\AtomicRedTeam\atomics\T1003.004\bin\PsExec.exe -accepteula -s reg save HKLM\security\policy\secrets C:\Users\ADMINI~1
+[155125] Sysmon 1: PsExec.exe | C:\PSTools\PsExec.exe \\localhost -accepteula -c C:\Windows\System32\cmd.exe",(no alert was raised for these events),,,,,
+E12,"[152325] Sysmon 1: PsExec.exe | C:\AtomicRedTeam\atomics\T1003.004\bin\PsExec.exe -accepteula -s reg save HKLM\security\policy\secrets C:\Users\ADMINI~1
+[155125] Sysmon 1: PsExec.exe | C:\PSTools\PsExec.exe \\localhost -accepteula -c C:\Windows\System32\cmd.exe","T1003.004 | malicious (0.85) | action: isolate_host
+Two PsExec processes were spawned from cmd.exe as ATTACKRANGE\Administrator on win-dc-469.attackrange.local, a domain controller. The first runs `reg save HKLM\security\policy\secrets` to a Temp file with `-s` (SYSTEM), which dumps LSA secretsa clear credential-dumping action. The second runs PsExec against `\localhost` to spawn cmd, which is local execution rather than genuine lateral movement, so the Sigma hint's T1021.002 does not best describe the malicious activity.",,,,,
+E13,"[5417] Sysmon 10: procdump.exe -> C:\Windows\system32\lsass.exe
+[5433] Sysmon 10: procdump64.exe -> C:\Windows\system32\lsass.exe
+[5574] Sysmon 10: Outflank-Dumpert.exe -> C:\Windows\system32\lsass.exe
+[5577] Sysmon 10: rundll32.exe -> C:\Windows\system32\lsass.exe","Potential Credential Dumping Activity Via LSASS (medium). Tags: T1003.001, credential-access
+Lsass Memory Dump via Comsvcs DLL (high). Tags: T1003.001, credential-access",,,,,
+E14,"[5417] Sysmon 10: procdump.exe -> C:\Windows\system32\lsass.exe
+[5433] Sysmon 10: procdump64.exe -> C:\Windows\system32\lsass.exe
+[5574] Sysmon 10: Outflank-Dumpert.exe -> C:\Windows\system32\lsass.exe
+[5577] Sysmon 10: rundll32.exe -> C:\Windows\system32\lsass.exe","T1003.001 | malicious (0.95) | action: isolate_host
+Multiple Sysmon process-access events show procdump.exe, procdump64.exe, Outflank-Dumpert.exe, and rundll32.exe opening C:\Windows\system32\lsass.exe with granted_access 0x1fffff (full access). Related process chains confirm procdump.exe ran with -accepteula -ma lsass.exe to write a full dump to C:\Windows\Temp\lsass_dump.dmp, and Outflank-Dumpert.exe was launched through an encoded PowerShell command. This is consistent LSASS memory credential dumping, matching the Sigma hint's T1003.001.",,,,,
+E15,"[2235118] Sysmon 1: powershell.exe | ""C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"" -NoProfile -EC VwByAGkAdABlAC0ASABvAHMAdAAgADUAOAAwADYAZABlA
+[2235136] Sysmon 1: powershell.exe | ""C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"" -NoProfile -E VwByAGkAdABlAC0ASABvAHMAdAAgAGQAOQBhAGIAMABjAG
+[2235154] Sysmon 1: powershell.exe | ""C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"" -NoProfile -En VwByAGkAdABlAC0ASABvAHMAdAAgADYAOAA1AGEAZAA5A
+[2235174] Sysmon 1: powershell.exe | ""C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"" -NoProfile -Enc VwByAGkAdABlAC0ASABvAHMAdAAgAGYANwAwADMAZABh
+[2235194] Sysmon 1: powershell.exe | ""C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"" -NoProfile -Enco VwByAGkAdABlAC0ASABvAHMAdAAgADgAYwAyAGQAYQB
+[2235212] Sysmon 1: powershell.exe | ""C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"" -NoProfile -Encod VwByAGkAdABlAC0ASABvAHMAdAAgAGIAYQA4ADMANw
+[2235232] Sysmon 1: powershell.exe | ""C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"" -NoProfile -Encode VwByAGkAdABlAC0ASABvAHMAdAAgADUAOQBmADYAZ
+[2235250] Sysmon 1: powershell.exe | ""C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"" -NoProfile -Encoded VwByAGkAdABlAC0ASABvAHMAdAAgAGEANgAyADYA
+(+5 more)","T1059.001 | malicious (0.92) | action: kill_process
+Thirteen Sysmon event ID 1 records show powershell.exe repeatedly spawning powershell.exe with -NoProfile and Base64-encoded -EC/-Encoded* arguments from ATTACKRANGE\Administrator on domain controller win-dc-974.attackrange.local between 07:37:36 and 07:37:40. The encoded payloads decode to Write-Host commands embedding GUIDs, indicating obfuscated script execution rather than legitimate administration. This matches T1059.001 (PowerShell) more precisely than the parent T1059 hint.",,,,,
+E16,"[4353] Sysmon 1: powershell.exe | ""powershell.exe"" -noninteractive -encodedcommand WwBDAG8AbgBzAG8AbABlAF0AOgA6AEkAbgBwAHUAdABFAG4AYwBvAGQAaQBuAGcAIAA9ACA","T1059.001 | malicious (0.90) | action: kill_process
+The alert is a process creation of powershell.exe whose parent is also powershell.exe, run by ATTACKRANGE\Administrator on win-dc-875.attackrange.local with an -encodedcommand blob. The visible decoded portion imports a module from C:\project\invoke-project\invoke-project.psd1 and invokes it with -Confirm:$false, while a related command uses -ExecutionPolicy Unrestricted with another -EncodedCommand. This obfuscated PowerShell execution matches T1059.001, a sub-technique of the broader T1059 hint, and the encoded command plus execution-policy bypass indicate malicious intent.",,,,,
+E17,"[4383] Sysmon 1: whoami.exe | ""C:\Windows\system32\whoami.exe""
+[4452] Sysmon 1: whoami.exe | whoami","T1033 | malicious (0.80) | action: isolate_host
+Two whoami.exe process creations were observed on win-dc-875.attackrange.local by ATTACKRANGE\Administrator: one spawned from powershell.exe and one from cmd.exe. The related process chains show the cmd.exe parent running an automated discovery one-liner (wmic useraccount get /ALL, quser, qwinsta) with output redirected to usernames.txt, and a PowerShell parent using an encoded command. This is consistent with System Owner/User Discovery rather than benign administration, especially on a domain controller. I agree with the Sigma hint mapping to T1033.",,,,,
+E18,[4598] Sysmon 1: powershell.exe | PowerShell -NoProfile -NonInteractive -ExecutionPolicy Unrestricted -EncodedCommand UABvAHcAZQByAFMAaABlAGwAbAAgAC0ATgBv,"T1059.001 | malicious (0.92) | action: kill_process
+PowerShell.exe was created by cmd.exe using -EncodedCommand and -ExecutionPolicy Unrestricted, which is a standard obfuscation pattern for hiding malicious payloads. The related process chain shows winrshost.exe (WinRS remote shell) launching cmd.exe, which then launched PowerShell, indicating remote execution rather than normal local administration. The Sigma hint identifies only the broad T1059, but the evidence specifically matches the PowerShell sub-technique T1059.001.",,,,,
+E19,"[4383] Sysmon 1: whoami.exe | ""C:\Windows\system32\whoami.exe""","Whoami Utility Execution (low). Tags: T1033, 2016-03-001, discovery",,,,,
+E20,"[4353] Sysmon 1: powershell.exe | ""powershell.exe"" -noninteractive -encodedcommand WwBDAG8AbgBzAG8AbABlAF0AOgA6AEkAbgBwAHUAdABFAG4AYwBvAGQAaQBuAGcAIAA9ACA",(no alert was raised for these events),,,,,

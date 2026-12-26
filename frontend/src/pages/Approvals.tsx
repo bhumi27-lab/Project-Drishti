@@ -12,7 +12,9 @@ export default function Approvals() {
   return (
     <PageShell>
       {isError ? (
-        <EmptyState agent="analyst" title="Can't load the queue" />
+        <EmptyState agent="analyst" title="Can't load the queue">
+          Is the backend running?
+        </EmptyState>
       ) : !data ? (
         <div className="grid gap-5 lg:grid-cols-2">
           <div className="h-72 animate-pulse rounded-2xl bg-card/50" />

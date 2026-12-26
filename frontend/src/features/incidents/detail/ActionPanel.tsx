@@ -1,7 +1,7 @@
 import { AgentGlyph } from '@/components/agents/AgentGlyph'
 import { Panel } from '@/components/common/Panel'
 import { shortDateTime } from '@/lib/format'
-import { ACTION, targetLabel } from '@/lib/incident'
+import { ACTION, actionTarget } from '@/lib/incident'
 import { cn } from '@/lib/utils'
 import type { IncidentDetail } from '@/types'
 
@@ -18,6 +18,9 @@ export function ActionPanel({ incident: i }: { incident: IncidentDetail }) {
   }
   const { label, icon: Icon } = ACTION[shown.type]
   const refused = done && !done.success
+  // The record of a done action has no image or PID: the proposal it came from does.
+  const p = i.proposed_action
+  const target = actionTarget(p && p.type === shown.type && p.target === shown.target ? p : shown)
   const aside = done ? (refused ? 'refused' : done.mode) : i.status === 'open' ? 'suggested' : 'not taken'
 
   return (
@@ -28,8 +31,8 @@ export function ActionPanel({ incident: i }: { incident: IncidentDetail }) {
         </span>
         <div className="min-w-0">
           <p className="text-sm text-text">{label}</p>
-          <p className="truncate font-mono text-xs text-text-muted" title={shown.target}>
-            {targetLabel(shown.type, shown.target)}
+          <p className="truncate font-mono text-xs text-text-muted" title={target.title}>
+            {target.label}
           </p>
         </div>
       </div>

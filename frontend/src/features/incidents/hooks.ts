@@ -8,7 +8,7 @@ export function useIncidents(q: IncidentQuery = {}) {
 }
 
 export function useIncident(id: string) {
-  return useQuery({ queryKey: qk.incident(id), queryFn: () => api.incident(id), retry: false })
+  return useQuery({ queryKey: qk.incident(id), queryFn: () => api.incident(id), retry: false, enabled: !!id })
 }
 
 /** The logs that make up an alert (the incident's trigger evidence). */

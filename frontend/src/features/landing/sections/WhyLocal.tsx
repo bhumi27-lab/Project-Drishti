@@ -4,10 +4,10 @@ import { Accent, Headline } from './Headline'
 import { RoomDiagram } from './RoomDiagram'
 
 const POINTS: { icon: LucideIcon; title: string; line: string }[] = [
-  { icon: Lock, title: 'Privacy', line: 'Logs, alerts and verdicts stay on your machines. Nothing goes to an outside AI service.' },
+  { icon: Lock, title: 'Privacy', line: 'With Ollama, logs, alerts and verdicts stay on your machines. The Nemotron API is opt-in.' },
   { icon: SlidersHorizontal, title: 'Control', line: 'You own the model, the threshold and the rules, and can change them from Settings.' },
   { icon: Server, title: 'On-prem', line: 'Runs beside your servers with Docker Compose: PostgreSQL, ChromaDB and Ollama.' },
-  { icon: Wallet, title: 'Cost', line: 'No per-token API bills or usage caps. Llama 3.2 3B runs on everyday hardware.' },
+  { icon: Wallet, title: 'Cost', line: 'With Ollama, no per-token bills or usage caps. Llama 3.2 3B runs on everyday hardware.' },
 ]
 
 /** Why it runs locally: the network as a room with everything inside it, then four points. */

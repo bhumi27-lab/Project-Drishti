@@ -36,7 +36,7 @@ class Settings(BaseSettings):
     NVIDIA_MODEL: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     NVIDIA_BASE_URL: str = "https://integrate.api.nvidia.com/v1"  # OpenAI-compatible chat completions
     NVIDIA_RPM: int = 40  # client-side limit; the free tier allows about 40 requests a minute
-    LLM_TIMEOUT_SECONDS: float = 120.0  # per request (a 3B model on a laptop CPU can be slow)
+    LLM_TIMEOUT_SECONDS: float = 180.0  # per request: a full 8,192-token Nemotron reply takes about 128 s; a 3B model on a laptop CPU can be slow
     LLM_MAX_RETRIES: int = 2  # for timeouts, 429 and 5xx, with exponential backoff
 
     # Confidence Gate (docs/PROJECT_PLAN.md 7.4). Weights and level scores are JSON in .env, e.g.

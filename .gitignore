@@ -228,3 +228,6 @@ data/mitre/*.json
 backend/.venv/
 *.tsbuildinfo
 !frontend/src/lib/
+
+# Evaluation working files (saved prompts, rate-limit window)
+evaluation/results/.progress/

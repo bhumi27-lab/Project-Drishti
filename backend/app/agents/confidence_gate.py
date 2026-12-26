@@ -49,15 +49,18 @@ def _audit(event: str, details: dict[str, Any]) -> dict[str, Any]:
 
 
 def anomaly_signal(alert: dict[str, Any], settings: Settings) -> Reading:
-    """The stronger of the rule level and the Isolation Forest score, over whichever exist."""
+    """The stronger of the rule level and the Isolation Forest score, over whichever exist. The detail names both."""
     levels = settings.GATE_SIGMA_LEVELS.model_dump()
-    found = [(levels[h["level"]], f"{h['detection']} rule, level {h['level']}")
+    rules = [(levels[h["level"]], f"{h['detection']} rule, level {h['level']}")
              for h in alert.get("rule_hits") or [] if h.get("level") in levels]
-    if alert.get("anomaly_score") is not None:
-        found.append((float(alert["anomaly_score"]), "Isolation Forest"))
-    if not found:
+    rule = max(rules, key=lambda r: r[0]) if rules else None
+    forest = None if alert.get("anomaly_score") is None else float(alert["anomaly_score"])
+    values = [v for v in (rule and rule[0], forest) if v is not None]
+    if not values:
         return None, "no rule level and no Isolation Forest score"
-    return max(found, key=lambda f: f[0])
+    rule_part = f"{rule[1]} = {rule[0]:.2f}" if rule else "no rule level"
+    forest_part = "no IF score" if forest is None else f"IF score = {forest:.2f}"
+    return max(values), f"{rule_part}; {forest_part}"
 
 
 def mitre_signal(matches: list[dict[str, Any]]) -> Reading:

@@ -54,6 +54,15 @@ def test_anomaly_is_the_stronger_of_rule_level_and_isolation_forest(level, ifore
     assert score(state(level=level, iforest=iforest), NO_HISTORY, settings()).signals["anomaly"].value == expected
 
 
+@pytest.mark.parametrize(("level", "iforest", "detail"), [
+    ("high", 0.6, "sigma rule, level high = 0.85; IF score = 0.60"),
+    (None, 0.66, "no rule level; IF score = 0.66"),
+    ("critical", None, "sigma rule, level critical = 0.95; no IF score"),
+])
+def test_the_anomaly_detail_names_both_parts(level, iforest, detail) -> None:
+    assert score(state(level=level, iforest=iforest), NO_HISTORY, settings()).signals["anomaly"].detail == detail
+
+
 def test_the_strongest_of_several_rules_counts() -> None:
     s = state(iforest=None)
     s["alert"]["rule_hits"] = [{"level": "low", "detection": "sigma"}, {"level": "critical", "detection": "sigma"}, {"level": "high", "detection": "sigma"}]

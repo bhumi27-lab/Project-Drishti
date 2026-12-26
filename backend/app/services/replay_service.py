@@ -349,6 +349,13 @@ class ReplayService:
             single_runs_active=single,
         )
 
+    async def reset(self) -> None:
+        """Stop every replay and forget its counters and the processes it dropped (Reset demo data)."""
+        await self.shutdown()
+        self.runs.clear()
+        self.loop_run = None
+        self.containment.forget()
+
     async def shutdown(self) -> None:
         tasks = [r.task for r in self.runs.values() if r.task is not None and not r.task.done()]
         if self.loop_run is not None and self.loop_run.task is not None and not self.loop_run.task.done():

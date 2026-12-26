@@ -11,7 +11,7 @@ type Filter = IncidentStatus | 'all'
 const FILTERS: { value: Filter; label: string }[] = [
   { value: 'all', label: 'All' },
   { value: 'open', label: 'Open' },
-  { value: 'blocked', label: 'Blocked' },
+  { value: 'blocked', label: 'Auto-handled' },
   { value: 'approved', label: 'Approved' },
   { value: 'escalated', label: 'Escalated' },
   { value: 'rejected', label: 'Rejected' },
@@ -40,11 +40,15 @@ export default function Investigations() {
       />
 
       {isError ? (
-        <EmptyState agent="detective" title="Can't load incidents" />
+        <EmptyState agent="detective" title="Can't load incidents">
+          Is the backend running?
+        </EmptyState>
       ) : !rows ? (
         <div className="h-96 animate-pulse rounded-2xl bg-card/50" />
       ) : rows.length === 0 ? (
-        <EmptyState agent="detective" title="Nothing here" />
+        <EmptyState agent="detective" title="No incidents here">
+          Try another filter.
+        </EmptyState>
       ) : (
         <ul className="divide-y divide-border/60 overflow-hidden rounded-2xl border border-border/70 bg-card/40">
           {rows.map((i) => (

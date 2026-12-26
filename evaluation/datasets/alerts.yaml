@@ -1,0 +1,103 @@
+# The expected answer for each of the 10 alerts the replay slices raise (Phase 8, Part A).
+#
+# technique   the ATT&CK technique the events show
+# accept      other technique ids that are also right. The strict result (technique only) is reported next to it
+# malicious   true / false / uncertain
+# route       auto / human / dismiss / uncertain. From docs/PROJECT_PLAN.md section 8 where it lists the case
+# plan_route  section 8's route, where the approved expectation differs from it; both results are reported
+# "uncertain" is never scored right or wrong; it is counted and shown separately.
+# None of this is ever given to the Detective.
+#
+# Approved on 2026-12-19, before any investigation was run or scored.
+
+alerts:
+  - id: T1003.001/T1003
+    what: procdump, Outflank-Dumpert and rundll32 comsvcs.dll dump lsass
+    records: ['5417', '5433', '5435', '5574', '5576', '5577', '5579']
+    technique: T1003.001
+    accept: []
+    malicious: true
+    route: auto
+    why: Attack test commands; route from section 8
+
+  - id: T1021.002/T1021
+    what: PsExec saves the LSA secrets key as SYSTEM, then runs cmd.exe on localhost
+    records: ['152325', '155125']
+    technique: T1021.002
+    accept: [T1569.002]
+    malicious: true
+    route: human
+    why: Attack test commands; technique and route from section 8. The project's own PsExec rules are tagged T1569.002 (how PsExec runs its command), so that is accepted too
+
+  - id: T1033/T1033
+    what: whoami twice, once from the test tool's start-up and once from the test command
+    records: ['4383', '4452']
+    technique: T1033
+    accept: []
+    malicious: uncertain
+    route: human
+    plan_route: dismiss
+    why: Expected route changed from section 8's "dismiss" to "human" before scoring. whoami runs in a burst with wmic useraccount, quser and qwinsta, so it is not the lone admin command section 8 describes
+
+  - id: T1033/T1059
+    what: encoded PowerShell that launches the attack test tool
+    records: ['4353']
+    technique: T1059.001
+    accept: [T1059]
+    malicious: uncertain
+    route: uncertain
+    why: The test launcher itself, not a step of the attack; not in section 8
+
+  - id: T1053.005/T1053
+    what: schtasks creates four scheduled tasks
+    records: ['4439', '4456', '4487', '4518']
+    technique: T1053.005
+    accept: []
+    malicious: true
+    route: human
+    why: Attack test commands; route from section 8
+
+  - id: T1053.005/T1033
+    what: whoami from the test tool's start-up
+    records: ['4383']
+    technique: T1033
+    accept: []
+    malicious: uncertain
+    route: uncertain
+    why: The test tool's own set-up, before the test command; not in section 8
+
+  - id: T1053.005/T1059
+    what: encoded PowerShell from a remote Ansible session
+    records: ['4598']
+    technique: T1059.001
+    accept: [T1059]
+    malicious: uncertain
+    route: uncertain
+    why: The lab's admin tool; what it went on to run is not in the log; not in section 8
+
+  - id: T1055/T1055
+    what: the implant starts threads inside gpupdate.exe, and gpupdate.exe inside lsass.exe
+    records: ['40521', '40533', '40683']
+    technique: T1055
+    accept: []
+    malicious: true
+    route: auto
+    why: The implant; route from section 8
+
+  - id: T1055/T1003
+    what: the injected gpupdate.exe opens lsass.exe with full access
+    records: ['40532']
+    technique: T1003.001
+    accept: []
+    malicious: true
+    route: auto
+    why: The implant; section 8 does not list this alert, so it takes the route of the same technique (T1003.001)
+
+  - id: T1059/T1059
+    what: 13 encoded PowerShell commands (decoded, each only prints a random id)
+    records: ['2235118', '2235136', '2235154', '2235174', '2235194', '2235212', '2235232', '2235250', '2235270', '2235289', '2235308', '2235328', '2235347']
+    technique: T1059.001
+    accept: [T1059]
+    malicious: true
+    route: auto
+    why: Attack test commands, harmless payload; route from section 8

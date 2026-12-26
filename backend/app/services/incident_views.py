@@ -67,7 +67,7 @@ def incident_detail(db: Session, incident_id: uuid.UUID) -> IncidentDetailOut:
     matches = [m for m in (_valid(MitreMatchOut, x, "MITRE match", incident_id) for x in state.get("mitre_matches") or []) if m]
     return IncidentDetailOut(
         **incident_out(rec, alert.host).model_dump(),
-        alert=AlertOut.from_record(alert, incident_id=rec.id),
+        alert=AlertOut.from_record(alert, incident_id=rec.id, awaiting_approval=rec.stage == "human" and rec.closed_at is None),
         verdict=_valid(VerdictOut, verdict, "verdict", incident_id) if "route" in verdict else None,
         mitre_matches=matches,
         confidence_breakdown=_valid(GateBreakdown, rec.confidence_breakdown, "breakdown", incident_id) if rec.confidence_breakdown else None,

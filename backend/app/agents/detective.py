@@ -41,6 +41,7 @@ MAX_RELATED = 20
 MAX_MATCHES = 8
 MAX_FIELD_CHARS = 500
 MAX_ATTEMPTS = 2  # the first try plus one retry
+MAX_REPLY_TOKENS = 8192  # a reasoning model (Nemotron) thinks inside this limit too; it ran out before answering at 1,024 and once at 4,096
 
 HINT_NOTE = "UNVERIFIED: a Sigma rule pattern match. Confirm or reject it from the events; do not copy it."
 EVENT_TYPES = {1: "process creation", 3: "network connection", 7: "image loaded", 8: "remote thread created",
@@ -198,7 +199,7 @@ def known_attack_techniques() -> dict[str, str] | None:
 
 class Detective:
     def __init__(self, provider: LLMProvider, known_techniques: dict[str, str] | None = None,
-                 temperature: float = 0.1, max_tokens: int = 1024) -> None:
+                 temperature: float = 0.1, max_tokens: int = MAX_REPLY_TOKENS) -> None:
         self.provider = provider
         self.known_techniques = known_techniques
         self.temperature = temperature

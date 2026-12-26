@@ -1,7 +1,7 @@
 import { RotateCcw } from 'lucide-react'
 import { Fragment } from 'react'
 import { AgentGlyph, type GlyphAgent } from '@/components/agents/AgentGlyph'
-import { elapsed, formatPct } from '@/lib/format'
+import { clockTime, elapsed, formatPct } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import type { IncidentDetail } from '@/types'
 
@@ -10,41 +10,77 @@ interface Step {
   agent: GlyphAgent
   label: string
   state: StepState
-  at?: string
+  from?: string // when it started and finished, both as the audit trail records them
+  to?: string
   note?: string
 }
 
+/** Each agent starts when the one before it finished; it finishes at its last audit entry. */
 function stepsOf(i: IncidentDetail): Step[] {
-  const at = (actor: string, event: string) => i.audit.find((a) => a.actor === actor && a.event === event)?.created_at
+  const last = (actor: string) => i.audit.findLast((a) => a.actor === actor)?.created_at
+  const scored = i.confidence_breakdown !== null
+  const watched = i.audit.find((a) => a.actor === 'watcher' && a.event === 'alert_opened')?.created_at
+  const detected = i.stage === 'watcher' || i.stage === 'detective' ? undefined : last('detective')
+  const gated = i.decision ? (last('gate') ?? detected) : undefined
+
   const steps: Step[] = [
-    { agent: 'watcher', label: 'Watcher', state: 'done', at: at('watcher', 'alert_opened') },
-    { agent: 'detective', label: 'Detective', state: i.verdict ? 'done' : 'current', at: i.audit.findLast((a) => a.actor === 'detective' && a.event === 'verdict')?.created_at },
+    { agent: 'watcher', label: 'Watcher', state: 'done', from: i.alert.first_seen, to: watched },
+    { agent: 'detective', label: 'Detective', state: detected ? 'done' : 'current', from: watched, to: detected },
     {
       agent: 'gate',
       label: 'Gate',
-      state: i.decision ? 'done' : 'upcoming',
-      at: at('gate', 'gate_decision'),
+      state: scored ? 'done' : i.decision ? 'skipped' : 'upcoming', // no verdict: it went to a person unscored
+      from: scored ? detected : undefined,
+      to: scored ? gated : undefined,
       note: i.confidence !== null ? formatPct(i.confidence) : undefined,
     },
   ]
+
+  let ready = gated // when the Bouncer could start
   if (i.decision === 'human') {
-    const a = i.approvals[0]
-    steps.push({ agent: 'analyst', label: 'Analyst', state: a ? 'done' : 'current', at: a?.created_at, note: a ? `${a.analyst} · ${a.decision}` : 'waiting' })
+    const review = i.audit.findLast((a) => a.event === 'reviewed')
+    const a = i.approvals.at(-1)
+    const waiting = i.stage === 'human' && i.status === 'open'
+    ready = waiting ? undefined : review?.created_at
+    steps.push({
+      agent: 'analyst',
+      label: 'Analyst',
+      state: waiting ? 'current' : 'done',
+      from: i.audit.find((e) => e.event === 'awaiting_review')?.created_at,
+      to: ready,
+      note: waiting ? 'waiting' : a && `${a.analyst} · ${a.decision === 'confirm' ? 'approve, no action' : a.decision}`,
+    })
   }
   if (i.decision === 'dismiss') {
     steps[2].note = `${steps[2].note} · dismissed`
   } else {
-    const act = i.actions.find((a) => a.success)
-    const stopped = i.status === 'rejected' || i.status === 'escalated'
-    steps.push({ agent: 'bouncer', label: 'Bouncer', state: act ? 'done' : stopped ? 'skipped' : 'upcoming', at: act?.created_at })
+    const acted = i.actions.some((a) => a.success)
+    const closedWithout = i.stage === 'closed' && !acted
+    steps.push({
+      agent: 'bouncer',
+      label: 'Bouncer',
+      state: acted ? 'done' : closedWithout ? 'skipped' : i.stage === 'bouncer' ? 'current' : 'upcoming',
+      from: acted ? ready : undefined,
+      to: acted ? last('bouncer') : undefined,
+    })
   }
   return steps
 }
 
-/** Watcher → Detective → Gate → (Analyst) → Bouncer, with time since the alert. */
+/** "+2s → +37s" after the alert's first event, with the two clock times on hover. */
+function Span({ step: s, base }: { step: Step; base: string }) {
+  if (!s.from) return <span className="text-[11px] text-text-muted">{s.state === 'skipped' ? 'skipped' : '·'}</span>
+  return (
+    <span className="text-[11px] whitespace-nowrap text-text-muted tabular-nums" title={`${clockTime(s.from)} → ${s.to ? clockTime(s.to) : 'now'}`}>
+      {elapsed(base, s.from)} → {s.to ? elapsed(base, s.to) : '…'}
+    </span>
+  )
+}
+
+/** Watcher → Detective → Gate → (Analyst) → Bouncer: when each started and finished, from the alert's first event. */
 export function StageTimeline({ incident }: { incident: IncidentDetail }) {
   const steps = stepsOf(incident)
-  const start = steps[0].at ?? incident.created_at
+  const base = incident.alert.first_seen
   const loops = incident.context_requests.length
 
   return (
@@ -64,7 +100,7 @@ export function StageTimeline({ incident }: { incident: IncidentDetail }) {
                 )}
               </li>
             )}
-            <li className={cn('flex w-18 flex-col items-center text-center sm:w-24', s.state === 'skipped' && 'opacity-35')}>
+            <li className={cn('flex w-24 flex-col items-center text-center sm:w-28', s.state === 'skipped' && 'opacity-35')}>
               <span
                 className={cn(
                   'relative grid size-12 place-items-center rounded-2xl bg-surface ring-1',
@@ -75,12 +111,13 @@ export function StageTimeline({ incident }: { incident: IncidentDetail }) {
                 <AgentGlyph agent={s.agent} active={s.state === 'current'} className={cn('size-7', s.state === 'upcoming' && 'opacity-40')} />
               </span>
               <span className="mt-2 text-xs text-text">{s.label}</span>
-              <span className="text-[11px] text-text-muted tabular-nums">{s.at ? elapsed(start, s.at) : s.state === 'skipped' ? 'skipped' : '·'}</span>
+              <Span step={s} base={base} />
               {s.note && <span className="mt-0.5 text-[11px] text-text-muted">{s.note}</span>}
             </li>
           </Fragment>
         ))}
       </ol>
+      <p className="mt-3 text-[11px] text-text-muted">Start → finish, from the alert’s first event.</p>
     </section>
   )
 }

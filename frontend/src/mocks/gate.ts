@@ -27,12 +27,12 @@ const round4 = (n: number) => Math.round(n * 10_000) / 10_000
 const pct = (n: number) => n.toFixed(2)
 
 function anomaly(alert: GateInput['alert']): Reading {
-  const found: Reading[] = alert.rule_hits
-    .filter((h) => h.level in SIGMA_LEVEL)
-    .map((h) => [SIGMA_LEVEL[h.level], `${h.detection} rule, level ${h.level}`])
-  if (alert.anomaly_score !== null) found.push([alert.anomaly_score, 'Isolation Forest'])
-  if (found.length === 0) return [null, 'no rule level and no Isolation Forest score']
-  return found.reduce((a, b) => ((b[0] ?? 0) > (a[0] ?? 0) ? b : a))
+  const rules = alert.rule_hits.filter((h) => h.level in SIGMA_LEVEL).sort((a, b) => SIGMA_LEVEL[b.level] - SIGMA_LEVEL[a.level])
+  const rule = rules[0] ? SIGMA_LEVEL[rules[0].level] : null
+  const forest = alert.anomaly_score
+  if (rule === null && forest === null) return [null, 'no rule level and no Isolation Forest score']
+  const rulePart = rules[0] ? `${rules[0].detection} rule, level ${rules[0].level} = ${pct(SIGMA_LEVEL[rules[0].level])}` : 'no rule level'
+  return [Math.max(rule ?? 0, forest ?? 0), `${rulePart}; ${forest === null ? 'no IF score' : `IF score = ${pct(forest)}`}`]
 }
 
 function profileOf(alert: GateInput['alert']): GateProfile {

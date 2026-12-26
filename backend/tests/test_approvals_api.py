@@ -3,6 +3,7 @@
 import threading
 import time
 import uuid
+from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy import select
@@ -12,12 +13,14 @@ from app.agents.confidence_gate import decide
 from app.agents.detective import Detective, HealthCheck, detective_node
 from app.agents.watcher import fetch_context, watch
 from app.core.config import Settings
-from app.db.investigation_models import Action, Approval, Investigation, IsolatedHost
+from app.db.investigation_models import Action, Approval, BlockedIp, Investigation, IsolatedHost, KilledProcess
+from app.db.live_models import Alert, Log
 from app.db.session import SessionLocal
 from app.main import app
 from app.orchestration.checkpointer import close_checkpointer, open_checkpointer
 from app.orchestration.graph import build_graph
 from app.schemas.approval import Review
+from app.services.history_service import host_history
 from app.services.incident_service import IncidentBusy, IncidentService, NotAwaitingReview, get_incident_service
 from tests.fakes import FakeProvider, verdict
 from tests.test_investigation_loop import KNOWN, FakeRetriever
@@ -74,7 +77,7 @@ def test_pending_lists_only_incidents_waiting_for_a_person(api, svc) -> None:
     assert [i["id"] for i in items] == [str(first), str(second)]  # longest waiting first
     item = items[0]
     assert (item["stage"], item["status"], item["decision"], item["host"]) == ("human", "open", "human", "ws1")
-    assert item["proposed_action"] == {"type": "isolate_host", "target": "ws1"}
+    assert item["proposed_action"] == {"type": "isolate_host", "target": "ws1", "image": None, "process_id": None}
     assert "core evidence is missing (anomaly)" in item["reason"]
     assert str(closed) not in {i["id"] for i in items} and str(queued) not in {i["id"] for i in items}
 
@@ -103,6 +106,63 @@ def test_reject_and_escalate_close_it_without_an_action(api, svc, decision, stat
     assert rows(Action) == [] and rows(IsolatedHost) == []
     (approval,) = rows(Approval)
     assert approval.analyst == "analyst" and approval.comment is None  # no login yet: a default name
+
+
+def test_approve_no_action_confirms_the_verdict_and_touches_nothing(api, svc) -> None:
+    incident = waiting(svc)
+    res = api.post(f"{URL}/{incident}", json={"decision": "confirm", "comment": "already cleaned up", "analyst": "asha"})
+    assert res.status_code == 200, res.text
+    out = res.json()
+    assert (out["stage"], out["status"], out["decision"], out["reason"]) == ("closed", "approved", "human", None)
+    assert rows(Action) == [] and rows(IsolatedHost) == [] and rows(BlockedIp) == [] and rows(KilledProcess) == []
+    (approval,) = rows(Approval)
+    assert (approval.analyst, approval.decision, approval.comment) == ("asha", "confirm", "already cleaned up")
+    d = api.get(f"/api/v1/incidents/{incident}").json()
+    (entry,) = [a for a in d["audit"] if a["event"] == "reviewed"]
+    assert (entry["actor"], entry["input_summary"], entry["result"]) == (
+        "asha", "approve, no action", "verdict confirmed, no action taken: already cleaned up")
+    assert not [a for a in d["audit"] if a["actor"] == "bouncer"]
+    assert api.get(URL).json() == []
+    assert api.post(f"{URL}/{incident}", json={"decision": "approve"}).status_code == 409  # decided is decided
+    assert host_history_of("ws1") == (1, 0)  # counts as confirmed, not as cleared
+
+
+def host_history_of(host: str) -> tuple[int, int]:
+    with SessionLocal() as db:
+        h = host_history(db, host)
+    return h.confirmed, h.cleared
+
+
+def test_an_alert_shows_awaiting_approval_while_a_person_has_to_decide(api, svc) -> None:
+    incident = waiting(svc)
+
+    def statuses(query: str = "") -> list[str]:
+        return [a["status"] for a in api.get(f"/api/v1/alerts{query}").json()]
+
+    assert statuses() == ["awaiting_approval"]
+    assert statuses("?status=awaiting_approval") == ["awaiting_approval"]
+    assert statuses("?status=investigating") == []
+    detail = api.get(f"/api/v1/incidents/{incident}").json()
+    assert detail["alert"]["status"] == "awaiting_approval"
+    assert api.get(f"/api/v1/alerts/{detail['alert']['id']}").json()["status"] == "awaiting_approval"
+    api.post(f"{URL}/{incident}", json={"decision": "confirm"})
+    assert statuses() == ["closed"] and statuses("?status=awaiting_approval") == []
+
+
+def test_a_process_to_kill_is_shown_with_its_image_and_pid(saver, client) -> None:
+    svc = make_service(saver, reply=verdict(suggested_action="kill_process"))
+    incident = svc.open(new_alert("ws1"))
+    with SessionLocal() as db:
+        event = Log(host="ws1", timestamp=datetime.now(UTC), event_id=1, process=r"C:\x\evil.exe", raw="x",
+                    parsed={"ProcessGuid": "{11111111-2222-3333-4444-555555555555}", "ProcessId": "4312"})
+        db.add(event)
+        db.flush()
+        db.get(Alert, db.get(Investigation, incident).alert_id).event_ids = [str(event.id)]
+        db.commit()
+    svc.run(incident)
+    (item,) = client.get(URL).json()
+    assert item["proposed_action"] == {"type": "kill_process", "target": "ws1 {11111111-2222-3333-4444-555555555555}",
+                                       "image": r"C:\x\evil.exe", "process_id": "4312"}
 
 
 def test_a_refused_approval_comes_back_with_the_reason(client, saver) -> None:

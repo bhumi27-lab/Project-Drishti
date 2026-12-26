@@ -27,11 +27,12 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.db.investigation_models import Approval, Investigation
 from app.db.live_models import Alert
 from app.agents.human_review import waiting_reason
+from app.mitigation.planner import process_id_of
 from app.orchestration.state import new_incident_state
 from app.schemas.approval import Review
 from app.services.audit_service import record, record_trail
 from app.services.event_hub import EventHub
-from app.schemas.incident import IncidentOut, IncidentStatus, ProposedAction, Stage, StageChange
+from app.schemas.incident import IncidentOut, IncidentStatus, ProposedActionOut, Stage, StageChange
 
 log = logging.getLogger(__name__)
 
@@ -46,7 +47,7 @@ STAGE_OF_NODE: dict[str, Stage] = {
     "request_review": "human",
     "human_review": "human",
 }
-_REVIEWED: dict[str, IncidentStatus] = {"approve": "approved", "reject": "rejected", "escalate": "escalated"}
+_REVIEWED: dict[str, IncidentStatus] = {"approve": "approved", "confirm": "approved", "reject": "rejected", "escalate": "escalated"}
 
 
 class NotAwaitingReview(Exception):
@@ -57,12 +58,30 @@ class IncidentBusy(Exception):
     """Another request or worker is working on this incident right now."""
 
 
+def _proposed_action(rec: Investigation) -> ProposedActionOut | None:
+    if not rec.proposed_action:
+        return None
+    out = ProposedActionOut.model_validate(rec.proposed_action)  # type, target and the image the planner recorded
+    if out.type == "kill_process" and (guid := rec.proposed_action.get("process_guid")):
+        out.process_id = process_id_of((rec.state or {}).get("events") or [], guid)
+    return out
+
+
+def lock_key(incident_id: uuid.UUID) -> str:
+    """Names the advisory lock held while someone works on an incident."""
+    return f"investigation:{incident_id}"
+
+
+class IncidentGone(LookupError):
+    """The incident is no longer in the database (the demo data was reset)."""
+
+
 def incident_out(rec: Investigation, host: str) -> IncidentOut:
     return IncidentOut(
         id=str(rec.id), alert_id=str(rec.alert_id), host=host, summary=rec.summary, severity=rec.severity,  # type: ignore[arg-type]
         stage=rec.stage, technique_id=rec.technique_id, technique_name=rec.technique_name,  # type: ignore[arg-type]
         confidence=rec.confidence, decision=rec.decision, status=rec.status,  # type: ignore[arg-type]
-        proposed_action=ProposedAction.model_validate(rec.proposed_action) if rec.proposed_action else None,
+        proposed_action=_proposed_action(rec),
         created_at=rec.created_at, closed_at=rec.closed_at,
         reason=waiting_reason(rec.state or {}) if rec.stage == "human" else None,
     )
@@ -206,7 +225,7 @@ class IncidentService:
 
         The lock belongs to the connection, so a process that dies releases it.
         """
-        key = {"k": f"investigation:{incident_id}"}
+        key = {"k": lock_key(incident_id)}
         with self._session_factory() as db:
             conn = db.connection(execution_options={"isolation_level": "AUTOCOMMIT"})  # no transaction held open meanwhile
             if not conn.execute(text("SELECT pg_try_advisory_lock(hashtextextended(:k, 0))"), key).scalar():
@@ -231,7 +250,7 @@ class IncidentService:
             with self._session_factory() as db:
                 rec = db.get(Investigation, incident_id)
                 if rec is None:
-                    raise LookupError(f"incident {incident_id} does not exist")
+                    raise IncidentGone(f"incident {incident_id} does not exist")
                 start = new_incident_state(str(incident_id), {"id": str(rec.alert_id)}, [], {})
             return self._advance(incident_id, start)
         if is_waiting(snap) or not snap.next:

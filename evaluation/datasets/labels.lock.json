@@ -1,0 +1,21 @@
+{
+  "locked_at": "2026-12-18T18:46:13+00:00",
+  "sha256": {
+    "evaluation/datasets/origins.yaml": "6cab02c1ceaff128ae3008b1c03d6d73773d72650aa75224c5aeaf6116ec1f74",
+    "evaluation/datasets/events.csv": "86a6317a0f3f9699fe7983ae150c8b2eca88cb16bcdb83e6b12afff13e3f9a5f",
+    "evaluation/datasets/alerts.yaml": "a1c830aa20de4e21859e1ca71036869c3a2aebead503a226b16c2eda40549785",
+    "data/replay/attacks/T1003.001.xml": "8c6387728ee15ef08bb5272a6e157f91a19901cc178a22566fc0c20b5e2ce886",
+    "data/replay/attacks/T1021.002.xml": "3ed0b9c0445cd1411b207567e1e2e4dc3218eaff511fe529e6a035fb1fd53242",
+    "data/replay/attacks/T1033.xml": "3ac49ff03eca67f0b9d5f812ba4821d07dbced27de30fed1091fff9b646efeb0",
+    "data/replay/attacks/T1053.005.xml": "7656db29fae71871e203c388dddc0360f1cbab83bc07397038d40b7bf7ca84f6",
+    "data/replay/attacks/T1055.xml": "23666293e5dd138922f227148ca8e7ea7d6c593211beb332d8a476db6e0200e9",
+    "data/replay/attacks/T1059.xml": "951d4a8bde04f9532c091610097f3e191a0e24f677b01d7027ba6d21a7a7fd68",
+    "data/replay/background/T1003.001_win-dc-807.xml": "750beb2feab8dae5abf7ce7ad733ad70003770519991583856fc2d919940680f",
+    "data/replay/background/T1033_win-dc-875.xml": "856d2fb739018289bc41c0faf6423e42d71296389de6144134572db60bc0b7aa",
+    "data/replay/background/T1053.005_win-dc-893.xml": "174ee29fbf4fba940def8d447e0481436badd39e5461f9d0c281a2ec125f2243",
+    "data/replay/background/T1055_win-dc-982.xml": "f8e41b8812840d50fac404e69193f0de00165ff3e29dad9a79ef47945c6dd99b",
+    "data/replay/background/T1055_win-host-5.xml": "2accf4c413e0aa7e4addc62e412a8bc47be992c576b4a808a910f35869d6be6f",
+    "data/replay/background/T1059_win-dc-228.xml": "2513f35405f3a550e807146ac05c011f8608dab2bcf69d71fb1b4108dbfb55b3",
+    "data/replay/background/T1059_win-dc-725.xml": "8b46545327fea28839d00ee7d38549756731e80fc0e2942552ed12c42805b4b5"
+  }
+}

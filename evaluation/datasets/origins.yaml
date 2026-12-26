@@ -1,0 +1,88 @@
+# Where the activity in each replay slice came from (Phase 8, Part A).
+#
+# This file holds every human judgement behind the event labels. evaluation/labelling.py only
+# passes a process's label down to the processes it started; it never looks at Sigma rules,
+# fallback checks, Watcher output or data/replay/manifest.yaml's attack ids.
+#
+# label:  attack      started by the attack test's own command, or by the implant
+#         background  Windows, Splunk or other software that was running anyway
+#         uncertain   the origin, or which side it belongs to, cannot be settled from the slice
+#
+# A process is named by its pid and file name in that slice. Everything it starts inherits its
+# label, unless the child is listed itself. Processes not listed and not inherited are background
+# only if their image is in a trusted folder (see labelling.py), otherwise uncertain.
+
+groups:
+  test_command: The attack test's own command, and what it started
+  implant: The implant (a Cobalt Strike style beacon), and what it started or injected into
+  launcher: The PowerShell that launches the attack test. It is the test tool, not a step of the attack
+  launcher_setup: Start-up work of the test tool (hostname, whoami, compiling a helper), not the test's own command
+  test_preparation: Checks whether PsExec is installed, and downloads it, before the test runs
+  lab_automation: Ansible logging in remotely with encoded PowerShell. What it then ran is not in the log
+  windows_for_attack: A Windows process whose action names an object the attack made (task file, service, dropped file)
+  loopback_smb: A file-sharing connection from the host to itself, 1 s before the implant's file appears. The log does not say who asked for it
+  java_app: A Java program on the Administrator's desktop. Nothing in the slice shows who started it or what it is
+  injected_lsass: lsass.exe after the implant put a thread into it, so it may be Windows or the implant acting
+  unknown_process: Sysmon could not name the process
+  untrusted_image: A process outside the trusted folders that nothing in the slice explains
+  system_activity: Windows, Splunk or other installed software
+
+slices:
+  attacks/T1003.001.xml:
+    processes:
+      - {pid: 2612, name: powershell.exe, label: uncertain, group: launcher, why: "runs Invoke-AtomicTest (seen decoded in its children's ParentCommandLine)"}
+      - {pid: 4404, name: cmd.exe, label: attack, group: test_command, why: "runs procdump against lsass (its command line is in the ParentCommandLine of record 5392)"}
+      - {pid: 3184, name: powershell.exe, label: attack, group: test_command, why: "dumps lsass with rundll32 comsvcs.dll MiniDump"}
+      - {pid: 2392, name: cmd.exe, label: attack, group: test_command, why: "runs Outflank-Dumpert"}
+      - {pid: 4812, name: cmd.exe, label: attack, group: test_command, why: "runs mimikatz on the dump"}
+
+  attacks/T1021.002.xml:
+    processes:
+      - {pid: 6836, name: powershell.exe, label: uncertain, group: test_preparation, why: "only tests whether PsExec exists"}
+      - {pid: 5372, name: powershell.exe, label: uncertain, group: test_preparation, why: "downloads PsExec from Sysinternals"}
+      - {pid: 5440, name: powershell.exe, label: uncertain, group: test_preparation, why: "only tests whether PsExec exists"}
+      - {pid: 4324, name: powershell.exe, label: uncertain, group: test_preparation, why: "only tests whether PsExec exists"}
+      - {pid: 4468, name: powershell.exe, label: uncertain, group: test_preparation, why: "downloads PsExec from Sysinternals"}
+      - {pid: 3568, name: powershell.exe, label: uncertain, group: test_preparation, why: "only tests whether PsExec exists"}
+      - {pid: 5720, name: cmd.exe, label: attack, group: test_command, why: "PsExec as SYSTEM saves the LSA secrets registry key"}
+      - {pid: 6352, name: cmd.exe, label: attack, group: test_command, why: "PsExec runs cmd.exe over the network on localhost"}
+
+  attacks/T1033.xml:
+    processes:
+      - {pid: 872, name: powershell.exe, label: uncertain, group: lab_automation, why: "Ansible wrapper (decoded); here it started the attack test"}
+      - {pid: 4452, name: csc.exe, label: uncertain, group: launcher_setup, why: "compiles a helper just before the test; its parent is not in the slice"}
+      - {pid: 4848, name: powershell.exe, label: uncertain, group: launcher, why: "encoded command, decoded: Invoke-AtomicTest"}
+      - {pid: 4556, name: HOSTNAME.EXE, label: uncertain, group: launcher_setup, why: "started by the launcher itself, before the test command"}
+      - {pid: 4260, name: whoami.exe, label: uncertain, group: launcher_setup, why: "started by the launcher itself, before the test command"}
+      - {pid: 4364, name: csc.exe, label: uncertain, group: launcher_setup, why: "the launcher compiling a helper"}
+      - {pid: 4120, name: cmd.exe, label: attack, group: test_command, why: "the test: whoami, wmic useraccount, quser, qwinsta"}
+
+  attacks/T1053.005.xml:
+    processes:
+      - {pid: 5084, name: powershell.exe, label: uncertain, group: launcher, why: "runs Invoke-AtomicTest (seen decoded in its children's ParentCommandLine)"}
+      - {pid: 1400, name: whoami.exe, label: uncertain, group: launcher_setup, why: "started by the launcher itself, before the test command"}
+      - {pid: 4520, name: csc.exe, label: uncertain, group: launcher_setup, why: "the launcher compiling a helper"}
+      - {pid: 5064, name: cmd.exe, label: attack, group: test_command, why: "creates two scheduled tasks"}
+      - {pid: 5060, name: cmd.exe, label: attack, group: test_command, why: "creates the scheduled task 'spawn'"}
+      - {pid: 4856, name: cmd.exe, label: attack, group: test_command, why: "creates a scheduled task with a stored password"}
+      - {pid: 1172, name: powershell.exe, label: attack, group: test_command, why: "creates a scheduled task from PowerShell"}
+      - {pid: 2840, name: winrshost.exe, label: uncertain, group: lab_automation, why: "a new remote (WinRM) session; its commands decode to the Ansible wrapper"}
+    objects:
+      - {pid: 1148, name: svchost.exe, text: '\System32\Tasks\', label: uncertain, group: windows_for_attack, why: "the Task Scheduler service writing a task file the attack created"}
+
+  attacks/T1055.xml:
+    processes:
+      - {pid: 2648, name: artifact_trickbot_ryuk.exe, label: attack, group: implant, why: "the implant: beacons to one address on port 443 and injects into gpupdate.exe"}
+      - {pid: 5592, name: 31a4b3e.exe, label: attack, group: implant, why: "service file started from ADMIN$; its rundll32 opens the pipe the implant connects to (records 40629, 40649)"}
+      - {pid: 4940, name: java.exe, label: uncertain, group: java_app, why: "deletes temporary image files while the attack runs"}
+    objects:
+      - {pid: 620, name: services.exe, text: 31a4b3e, label: uncertain, group: windows_for_attack, why: "Windows registering or removing the implant's service"}
+      - {pid: 4, name: System, text: 31a4b3e, label: uncertain, group: windows_for_attack, why: "Windows writing or deleting the implant's file"}
+      - {pid: 4, name: System, event_id: 3, label: uncertain, group: loopback_smb, why: "127.0.0.1 to 127.0.0.1 port 445"}
+      - {pid: 628, name: lsass.exe, label: uncertain, group: injected_lsass, why: "every lsass.exe event in this slice comes after the injection (record 40533)"}
+
+  attacks/T1059.xml:
+    processes:
+      - {pid: 11696, name: powershell.exe, label: uncertain, group: launcher, why: "the console that starts the 13 encoded commands"}
+    children_of:
+      - {pid: 11696, name: powershell.exe, label: attack, group: test_command, why: "encoded command of the test (decoded: Write-Host and a random id, so harmless in itself)"}
